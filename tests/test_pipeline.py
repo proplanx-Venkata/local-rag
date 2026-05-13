@@ -61,9 +61,11 @@ def _run_pipeline(question="What is RAG?", docs=None, llm_text="mocked answer",
     scored = _scored_docs(docs)
 
     reranker_cfg = {"enabled": reranker_enabled, "model": "mock-ce", "top_n": TOP_N}
+    obs_cfg = {"enabled": False, "db_path": ":memory:", "log_prompt": False}
 
     with patch("pipeline.rerank", return_value=scored) as mock_rerank, \
-         patch("pipeline.RERANKER_CONFIG", reranker_cfg):
+         patch("pipeline.RERANKER_CONFIG", reranker_cfg), \
+         patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
         result = query_pipeline(
             question, mock_retriever, mock_llm,
             "nemotron", history or []
@@ -177,8 +179,10 @@ class TestQueryPipelineEdgeCases:
 
         mock_retriever = _make_mock_retriever(docs=[])
         mock_llm = _make_mock_llm()
+        obs_cfg = {"enabled": False, "db_path": ":memory:", "log_prompt": False}
 
-        with patch("pipeline.rerank") as mock_rerank:
+        with patch("pipeline.rerank") as mock_rerank, \
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
             result = query_pipeline("anything", mock_retriever, mock_llm, "nemotron", [])
 
         assert isinstance(result["answer"], str)
@@ -190,8 +194,10 @@ class TestQueryPipelineEdgeCases:
 
         mock_retriever = _make_mock_retriever(docs=[])
         mock_llm = _make_mock_llm()
+        obs_cfg = {"enabled": False, "db_path": ":memory:", "log_prompt": False}
 
-        with patch("pipeline.rerank"):
+        with patch("pipeline.rerank"), \
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
             result = query_pipeline("anything", mock_retriever, mock_llm, "nemotron", [])
 
         assert result["all_scored"] == []
@@ -206,9 +212,11 @@ class TestQueryPipelineEdgeCases:
         mock_llm = _make_mock_llm()
         scored = _scored_docs(docs)
 
+        obs_cfg = {"enabled": False, "db_path": ":memory:", "log_prompt": False}
         with patch("pipeline.rerank", return_value=scored), \
              patch("pipeline.build_prompt", wraps=__import__("pipeline").build_prompt) as mock_bp, \
-             patch("pipeline.RERANKER_CONFIG", {"enabled": True, "model": "x", "top_n": TOP_N}):
+             patch("pipeline.RERANKER_CONFIG", {"enabled": True, "model": "x", "top_n": TOP_N}), \
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
             query_pipeline("new question", mock_retriever, mock_llm, "nemotron", history)
 
         called_history = mock_bp.call_args[1].get("history") or mock_bp.call_args[0][3]
