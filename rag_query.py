@@ -13,8 +13,30 @@
 import argparse
 import sys
 
-from config import AVAILABLE_MODELS, ACTIVE_MODEL, RERANKER_CONFIG, LLM_CONFIG, EMBED_MODEL
+from config import AVAILABLE_MODELS, ACTIVE_MODEL, RERANKER_CONFIG, LLM_CONFIG, EMBED_MODEL, OBSERVABILITY_CONFIG
 from pipeline import load_models, query_pipeline
+from observability import init_db, get_traces
+
+
+def _print_traces(limit: int) -> None:
+    """Print the most recent N traces as a formatted table, then exit."""
+    init_db()
+    traces = get_traces(limit=limit)
+    if not traces:
+        print("No traces logged yet. Ask a question first.")
+        return
+    print(f"\nRecent traces (last {len(traces)}):")
+    print("─" * 90)
+    print(f"{'ID':>4}  {'Timestamp':19}  {'Model':8}  {'Score':>6}  {'Latency':>9}  Answer")
+    print("─" * 90)
+    for t in traces:
+        score_str   = f"{t['top_score']:.2f}" if t["top_score"] is not None else " N/A"
+        latency_str = f"{t['latency_ms']:.0f}ms"
+        answer_snip = (t["answer"] or "")[:45].replace("\n", " ")
+        if len(t["answer"] or "") > 45:
+            answer_snip += "…"
+        print(f"{t['id']:>4}  {t['timestamp']:19}  {t['model']:8}  {score_str:>6}  {latency_str:>9}  {answer_snip}")
+    print("─" * 90)
 
 
 def main() -> None:
@@ -29,7 +51,23 @@ def main() -> None:
         default=None,
         help="Model to use: gemma | nemotron | qwen  (default: from config.py)",
     )
+    parser.add_argument(
+        "--traces",
+        action="store_true",
+        help="Print recent query traces from obs_traces.db and exit.",
+    )
+    parser.add_argument(
+        "--n",
+        type=int,
+        default=10,
+        help="Number of traces to show with --traces (default: 10).",
+    )
     args = parser.parse_args()
+
+    if args.traces:
+        _print_traces(args.n)
+        return
+
     model_key = args.model or ACTIVE_MODEL
 
     # -------------------------------------------------------------------------
@@ -53,6 +91,8 @@ def main() -> None:
 
     print("Loading embedding model ...")
     print("Loading vector store ...")
+
+    init_db()   # create obs_traces.db table if it doesn't exist yet
 
     try:
         models = load_models(model_key)
@@ -127,6 +167,10 @@ def main() -> None:
 
         # Save to history for multi-turn context
         history.append((question, result["answer"]))
+
+        if OBSERVABILITY_CONFIG["enabled"]:
+            total_ms = sum(result["timings_ms"].values())
+            print(f"[logged · {total_ms:.0f}ms]")
 
         print("-" * 60)
 

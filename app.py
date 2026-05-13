@@ -17,6 +17,7 @@ from config import (
     LLM_CONFIG, EMBED_MODEL, RETRIEVAL_CONFIG, RERANKER_CONFIG, HISTORY_TURNS,
 )
 from pipeline import load_models, query_pipeline, query_pipeline_stream
+from observability import init_db
 
 import gradio as gr
 
@@ -369,6 +370,7 @@ if __name__ == "__main__":
     print("=" * 60)
 
     try:
+        init_db()
         print(f"  Loading models for: {ACTIVE_MODEL}")
         _models            = load_models(ACTIVE_MODEL)
         _model_config_text = _build_model_config_text(ACTIVE_MODEL)

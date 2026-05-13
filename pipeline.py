@@ -16,10 +16,11 @@ from langchain_huggingface import HuggingFaceEmbeddings
 
 from config import (
     AVAILABLE_MODELS, ACTIVE_MODEL, GPU_LAYERS_PER_MODEL,
-    LLM_CONFIG, RETRIEVAL_CONFIG, RERANKER_CONFIG,
+    LLM_CONFIG, RETRIEVAL_CONFIG, RERANKER_CONFIG, OBSERVABILITY_CONFIG,
     CHROMA_DIR, EMBED_MODEL, HISTORY_TURNS, STOP_TOKENS,
 )
 from reranker import rerank, warm_up
+from observability import log_trace
 
 from typing import Generator
 
@@ -273,6 +274,16 @@ def query_pipeline(
         len(docs), len(kept_docs), token_estimate, llm_ms,
     )
 
+    total_ms = retrieval_ms + rerank_ms + prompt_ms + llm_ms
+    log_trace(
+        query=question,
+        retrieved_chunks=all_scored,
+        prompt=prompt,
+        answer=answer,
+        model=model_key,
+        latency_ms=round(total_ms, 1),
+    )
+
     return {
         "answer":         answer,
         "context":        context,
@@ -395,6 +406,16 @@ def query_pipeline_stream(
     logger.debug(
         "Stream complete: %d docs → %d kept | tokens ~%d | llm %.0fms",
         len(docs), len(kept_docs), token_estimate, llm_ms,
+    )
+
+    total_ms = retrieval_ms + rerank_ms + prompt_ms + llm_ms
+    log_trace(
+        query=question,
+        retrieved_chunks=_base["all_scored"],
+        prompt=_base["prompt"],
+        answer=answer,
+        model=model_key,
+        latency_ms=round(total_ms, 1),
     )
 
     yield {**_base, "answer": answer, "partial_answer": answer,

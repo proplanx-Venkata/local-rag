@@ -266,3 +266,28 @@ STOP_TOKENS = {
     # Nemotron: stop when any new speaker block begins
     "nemotron": ["<extra_id_1>", "<extra_id_0>"],
 }
+
+
+# =============================================================================
+# SECTION 10 — OBSERVABILITY SETTINGS (Phase 3)
+# =============================================================================
+#
+# Every query is logged to a local SQLite database so you can retrospectively
+# debug bad answers: which chunks were retrieved, what score they got, what
+# prompt was sent, and how long generation took.
+#
+# This is the same pattern as LangSmith / Arize in production — just offline.
+
+OBSERVABILITY_CONFIG = {
+    # Set False to disable all logging (no writes to obs_traces.db).
+    "enabled":    True,
+
+    # Path to the SQLite trace database.  Auto-created on first query.
+    # Never commit this file — it contains your query history.
+    "db_path":    "./obs_traces.db",
+
+    # Set False to skip storing the full prompt string in the database.
+    # Useful if prompts are large and disk space is a concern.
+    # When False, the prompt column is stored as NULL.
+    "log_prompt": True,
+}
