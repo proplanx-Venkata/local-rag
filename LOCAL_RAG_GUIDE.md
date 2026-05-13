@@ -1,7 +1,7 @@
 # Local RAG — Reference Guide
 ### Hardware: Intel i7 | 12 GB RAM | Intel Iris Plus (Vulkan) | Windows 11
 ### Models: Nemotron-3-Nano-4B · Gemma-4-E4B (MoE) · Qwen3.5-9B (GGUF Q4_K_M)
-### Status: All four phases complete + path context enrichment — 156 tests green
+### Status: All four phases complete + path context enrichment — 171 tests green
 
 ---
 
@@ -18,11 +18,11 @@ Your Documents  →  ingest.py  →  ChromaDB (vector database on disk)
                                         ↓
 Your Question   →  [Guardrail: PII redact + topic check]
                                         ↓
-                   Embed + Search  →  Top-10 Chunks
+                   Embed + Search  →  Top-15 Chunks
                                         ↓
                                    Cross-Encoder Reranker
                                         ↓
-                                   Top-3 Chunks  →  LLM  →  Answer
+                                   Top-5 Chunks  →  LLM  →  Answer
                                         ↓
                    [Guardrail: confidence check]  →  SQLite trace log
 ```
@@ -77,7 +77,7 @@ Local-RAG/
 ├── chroma_db/         ← Auto-created by ingest.py. NEVER DELETE — rebuilding = full re-ingest.
 ├── obs_traces.db      ← Auto-created SQLite query log. Never delete. Never commit.
 ├── requirements.txt   ← Every Python library, with version pins.
-└── tests/             ← 156 automated tests. Run: pytest tests/ -v
+└── tests/             ← 171 automated tests. Run: pytest tests/ -v
 ```
 
 ---
@@ -170,9 +170,26 @@ reduction. For local CPU inference this is the sweet spot.
 
 | Library | Why It's Here |
 |---|---|
-| `pypdf` | Extracts text from PDF files page by page. |
-| `cryptography` | Required by pypdf to open AES-encrypted PDFs (even password-less PDFs are often technically encrypted). |
-| `docx2txt` | Extracts text from `.docx` Word documents. |
+| `pymupdf` | Extracts text from PDFs using the MuPDF engine. Replaces `pypdf` — reconstructs reading order from glyph positions, producing correct table text and multi-column layout. |
+| `pypdf` | Kept as a fallback; used internally by some langchain-community loaders. |
+| `cryptography` | Required by pypdf to open AES-encrypted PDFs. |
+| `python-docx` | Replaces `docx2txt` for DOCX files. Extracts what docx2txt silently dropped: **floating text boxes**, **footnotes**, **table structure** (pipe-separated columns with merged-cell deduplication), and section headers/footers. |
+
+**What each loader extracts vs. what it skips:**
+
+| Content | `PyMuPDFLoader` (PDF) | `PythonDocxLoader` (DOCX) |
+|---|---|---|
+| Body text | ✅ | ✅ |
+| Tables | ✅ structure preserved | ✅ pipe-separated rows, merged cells deduplicated |
+| Multi-column layout | ✅ correct reading order | n/a |
+| Text boxes / floating frames | ❌ needs OCR | ✅ tagged `[Text Box]` |
+| Headers / footers | ⚠️ inconsistent | ✅ tagged `[Header]` / `[Footer]` |
+| Footnotes | ❌ | ✅ tagged `[Footnote]` |
+| Text in images / scans | ❌ needs Tesseract OCR | ❌ needs Tesseract OCR |
+| SmartArt / embedded objects | ❌ | ❌ |
+| Form field values | ❌ | n/a |
+
+**Remaining gap — OCR:** Text embedded in images (scanned pages, diagram labels, charts) requires Tesseract OCR. The strategy when implemented: extract with MuPDF; if a page yields < ~50 characters it's likely image-only, then OCR that page. Not yet implemented.
 
 ### Web UI
 
@@ -209,7 +226,7 @@ These download automatically on first use via the HuggingFace cache
 
 | Model | Size | Used For | When Downloaded |
 |---|---|---|---|
-| `BAAI/bge-small-en-v1.5` | ~130 MB | Converting text → 384-dim vectors for ChromaDB | First `python ingest.py` |
+| `BAAI/bge-small-en-v1.5` | ~22 MB | Converting text → 384-dim vectors for ChromaDB | First `python ingest.py` |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` | ~90 MB | Reranker: scores (query, chunk) pairs together | First `python rag_query.py` or `python app.py` |
 
 **Why these models?**
@@ -229,7 +246,8 @@ These download automatically on first use via the HuggingFace cache
 |---|---|
 | **Three models in one project** | Different speed/quality tradeoffs. Nemotron for daily use, Qwen when accuracy matters. A/B comparison shows you the difference concretely. |
 | **ChromaDB, not FAISS/Pinecone** | Embedded (no server), persists to disk as plain files, pure Python install — works fully offline on any laptop. |
-| **Two-stage retrieval: top_k=10 → reranker → top_n=3** | Vector search is fast but approximate — scores query and chunk *separately*. The cross-encoder sees them *together*, giving much higher precision. Cast a wide net, then be selective. |
+| **Two-stage retrieval: top_k=15 → reranker → top_n=5** | Vector search is fast but approximate — scores query and chunk *separately*. The cross-encoder sees them *together*, giving much higher precision. Cast a wide net, then be selective. |
+| **chunk_size=1000, overlap=150** | Was 500/50 — the LLM was only receiving ~300 of 3,300 available context tokens (9%). At 1000 chars, 5 chunks pass ~1,250 tokens — a 4× increase in usable context with no hardware change. Overlap scales with chunk size (15%) so boundary sentences appear in both adjacent chunks. |
 | **Partial GPU offload (8–10 layers)** | UMA iGPU shares system RAM. 0 layers wastes Vulkan; 99 layers causes OOM. Partial offload accelerates prompt prefill without exhausting RAM. |
 | **`pipeline.py` as a shared layer** | CLI (`rag_query.py`) and web UI (`app.py`) need identical logic. One place to maintain means Phase 3 observability hooks get added once and work in both. |
 | **`query_pipeline_stream()` for the UI** | Streaming yields tokens as generated so the answer box fills in real time. Without it the user waits 30–120 seconds in silence then sees the full answer at once. |
@@ -270,7 +288,7 @@ python -m spacy download en_core_web_sm
 python ingest.py
 
 # 8. Verify everything works
-pytest tests/ -v          # 156 tests should pass
+pytest tests/ -v          # 171 tests should pass
 
 # 9. Use it
 python rag_query.py       # terminal chat
@@ -599,8 +617,108 @@ Your documents never leave your machine.
 | Phase 3 — Observability | ✅ Complete | SQLite trace log (`obs_traces.db`), `--traces` CLI flag |
 | Phase 4 — Guardrails | ✅ Complete | PII redaction (presidio), topic relevance check, confidence threshold |
 | Path Context Enrichment | ✅ Complete | folder breadcrumb in every chunk embedding + sources display |
+| Loader Upgrade | ✅ Complete | PyMuPDF (PDF tables/columns) + python-docx (text boxes, footnotes, table structure) |
+| Context Budget Fix | ✅ Complete | chunk 500→1000, overlap 50→150, top_k 10→15, top_n 3→5 — 4× more context to LLM |
 
-**All phases complete.** 156 tests green.
+**All phases complete.** 171 tests green.
+
+---
+
+---
+
+## 17. Production Upgrade Roadmap
+
+What would change if this were a production RAG system — and what is achievable on this hardware.
+
+### Context Budget (current vs. production)
+
+```
+                      Current         Production
+chunk_size            1,000 chars     256–512 tokens (semantic boundaries)
+top_k                 15              50–100
+top_n                 5               8–12
+context to LLM        ~1,250 tokens   8,000–20,000 tokens
+n_ctx                 4,096           32K–128K
+max_tokens            512             1,024–2,048
+```
+
+The `n_ctx` ceiling is the biggest single gap and is **hardware-bound** — you cannot push past ~4,096 at 12 GB RAM with a 5 GB model loaded without OOM.
+
+---
+
+### Upgrade Priority List (feasible on this laptop, roughly ordered)
+
+#### 1. `bge-large` Embedding Model ← do this first
+- Change `EMBED_MODEL` in `config.py` to `"BAAI/bge-large-en-v1.5"`
+- Size: ~130 MB (vs ~22 MB for bge-small). Dimensions: 768 (vs 384).
+- MTEB score: ~65–68 (vs ~62). Better at separating semantically close but distinct concepts.
+- **Requires full re-ingest** — incompatible vector space.
+- Cost: ~3× slower ingest. Query latency unaffected (embedding is fast).
+
+#### 2. Parent-Child Chunking ← highest quality gain
+- Index small chunks (300–400 chars) for retrieval precision.
+- Store a `parent_id` in each chunk's metadata pointing to a larger parent (1,500–2,000 chars).
+- When a small chunk is retrieved, look up and pass its full parent to the LLM.
+- **Result:** precise retrieval + rich context — you get both simultaneously.
+- **Implementation:** refactor `ingest.py` (two-pass chunking + parent_id metadata) and `pipeline.py` (parent lookup on retrieval hit).
+- No re-indexing of the parent text itself — only the small child chunks are embedded.
+
+#### 3. `ms-marco-MiniLM-L-12` Reranker ← one line
+- Change `RERANKER_CONFIG["model"]` to `"cross-encoder/ms-marco-MiniLM-L-12-v2"`
+- Size: ~180 MB (vs ~90 MB for L-6). 2× more accurate.
+- Drop-in replacement — no code changes. Slightly slower per pair but still CPU-fast.
+- **No re-ingest required.**
+
+#### 4. Hybrid Search (BM25 + Vector Fusion) ← second-highest quality gain
+- BM25 (keyword search) catches exact matches that dense vectors miss: names, IDs, codes, acronyms.
+- Fuse BM25 and vector scores using Reciprocal Rank Fusion (RRF) before reranking.
+- Library: `rank_bm25`. Build a BM25 index from the same chunks at ingest time; query both at runtime and merge.
+- ChromaDB does not support BM25 natively — maintain a parallel in-memory or on-disk BM25 index.
+- **Implementation:** add BM25 index build in `ingest.py`, fuse scores in `pipeline.py`.
+
+#### 5. MMR Deduplication ← 30-minute change
+- Maximal Marginal Relevance prevents 5 near-identical chunks crowding out diverse coverage.
+- ChromaDB supports it natively: pass `search_type="mmr"` to the retriever.
+- Particularly useful when many chunks come from the same dense document (e.g., a long PDF).
+
+#### 6. Faithfulness Scoring (output guardrail) ← most important missing guardrail
+- Current confidence check only looks at the reranker score — it doesn't verify the answer.
+- Faithfulness scoring uses an NLI (Natural Language Inference) model to check: *is the LLM's answer actually entailed by the retrieved chunks, or did it hallucinate?*
+- Library: `sentence-transformers` (already installed) with a cross-encoder NLI model.
+- Warn or flag when the answer contradicts or is unsupported by the retrieved text.
+- This is what RAGAS and TruLens do in production — we'd build a lightweight local version.
+
+---
+
+### What Requires Better Hardware
+
+| Upgrade | Blocker |
+|---|---|
+| n_ctx > 4,096 | OOM at 12 GB RAM with a 5 GB model loaded |
+| Large faithfulness / NLI models | Too RAM-heavy alongside LLM + ChromaDB + embeddings |
+| Sub-second query latency | CPU-bound token generation; needs dedicated GPU |
+| Dedicated VRAM offload | UMA iGPU shares system RAM — no true VRAM pool |
+| Production vector DB (Pinecone, Qdrant, Weaviate) | Require a server; ChromaDB is the right local choice |
+
+---
+
+### Production Settings Reference Table
+
+| Layer | Current | Production Target |
+|---|---|---|
+| **Chunking strategy** | Fixed character split | Semantic chunker (split at meaning boundaries) |
+| **Index chunk size** | 1,000 chars | 256–512 tokens (small, for retrieval precision) |
+| **Context chunk size** | same | 1,500–2,000 tokens (parent chunk passed to LLM) |
+| **Embedding model** | `bge-small` (384-dim, ~62 MTEB) | `bge-large` (768-dim, ~66 MTEB) |
+| **Search type** | Dense vector only | Hybrid = dense + BM25, fused with RRF |
+| **top_k** | 15 | 50–100 |
+| **Reranker** | `ms-marco-MiniLM-L-6-v2` | `ms-marco-MiniLM-L-12-v2` |
+| **top_n** | 5 | 8–12 with MMR deduplication |
+| **Context to LLM** | ~1,250 tokens | 8,000–20,000 tokens |
+| **n_ctx** | 4,096 | 32K–128K |
+| **Confidence check** | Reranker score threshold | Faithfulness scoring (NLI entailment check) |
+| **Hallucination eval** | None | RAGAS / TruLens automated pipeline |
+| **Query routing** | None | Route by query type (lookup / comparison / summary) |
 
 ---
 
