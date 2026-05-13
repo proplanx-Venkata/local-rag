@@ -27,7 +27,7 @@ data egress.
 ```
 local-rag/
 ├── CLAUDE.md              ← this file — Claude Code reads this first, every session
-├── LOCAL_RAG_GUIDE.md     ← human reference doc (do not edit autonomously)
+├── LOCAL_RAG_GUIDE.md     ← human reference doc — update whenever features, config, or behaviour changes
 ├── config.py              ← single source of truth for ALL settings — nothing is hardcoded elsewhere
 ├── pipeline.py            ← shared logic layer: load_models(), query_pipeline(), build_prompt()
 ├── ingest.py              ← Phase 1: chunking → embedding → ChromaDB (index your docs)
@@ -374,6 +374,7 @@ python rag_query.py --model nemotron
 4. Check `chroma_db/` exists — if missing, remind user to run `ingest.py` first
 5. Check `docs/` has files — if empty, remind user to add source documents
 6. State understanding of the current task in one sentence before taking any action
+7. After completing any work that changes features, config values, CLI flags, or system behaviour — update `LOCAL_RAG_GUIDE.md` without waiting to be asked. This is mandatory, not optional.
 
 ---
 
