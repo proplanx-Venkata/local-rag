@@ -256,10 +256,9 @@ def build_ui() -> gr.Blocks:
                     ask_btn   = gr.Button("Ask",   variant="primary")
                     clear_btn = gr.Button("Clear", variant="secondary")
 
-                answer_box = gr.Textbox(
+                answer_box = gr.Markdown(
                     label="Answer",
-                    lines=8,
-                    interactive=False,
+                    value="",
                 )
                 narration_box = gr.Textbox(
                     label="What just happened",
