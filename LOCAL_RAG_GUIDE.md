@@ -1,6 +1,7 @@
 # Local RAG — Reference Guide
 ### Hardware: Intel i7 | 12 GB RAM | Intel Iris Plus (Vulkan) | Windows 11
 ### Models: Nemotron-3-Nano-4B · Gemma-4-E4B (MoE) · Qwen3.5-9B (GGUF Q4_K_M)
+### Status: All four phases complete — 138 tests green
 
 ---
 
@@ -10,16 +11,20 @@ RAG stands for **Retrieval-Augmented Generation**. Instead of asking an AI model
 from memory (which causes hallucinations), you first search your own documents for relevant
 text, then hand that text to the AI as context so it can answer accurately from *your* data.
 
-The pipeline has three stages:
+The pipeline has four layers:
 
 ```
 Your Documents  →  ingest.py  →  ChromaDB (vector database on disk)
                                         ↓
-Your Question   →  Embed + Search  →  Top-10 Chunks
+Your Question   →  [Guardrail: PII redact + topic check]
+                                        ↓
+                   Embed + Search  →  Top-10 Chunks
                                         ↓
                                    Cross-Encoder Reranker
                                         ↓
                                    Top-3 Chunks  →  LLM  →  Answer
+                                        ↓
+                   [Guardrail: confidence check]  →  SQLite trace log
 ```
 
 **No cloud. No API keys. No data leaves your machine.**
@@ -32,7 +37,8 @@ Your Question   →  Embed + Search  →  Top-10 Chunks
 Local-RAG/
 │
 ├── config.py          ← THE single source of truth. All settings live here.
-│                         Model paths, chunk size, GPU layers, temperature — everything.
+│                         Model paths, chunk size, GPU layers, temperature,
+│                         GUARDRAILS_CONFIG, OBSERVABILITY_CONFIG — everything.
 │                         Never hardcode a number in another file.
 │
 ├── ingest.py          ← Run when you add new documents.
@@ -43,22 +49,35 @@ Local-RAG/
 │                         query_pipeline()        — one question in, answer dict out (CLI)
 │                         query_pipeline_stream() — same but streams tokens (Gradio UI)
 │                         build_prompt()          — formats context + question per model family
+│                         Automatically calls log_trace() on every query.
 │
-├── reranker.py        ← Cross-encoder scoring layer.
+├── reranker.py        ← Cross-encoder scoring layer (Phase 2).
 │                         rerank(query, docs, top_n) — scores all retrieved docs together
 │                         with the query, returns top_n sorted by relevance.
 │
-├── rag_query.py       ← CLI entry point (~50 lines). Arg parsing + print loop only.
-│                         python rag_query.py --model nemotron
+├── observability.py   ← SQLite trace logger (Phase 3).
+│                         init_db()    — create obs_traces.db table (call at startup)
+│                         log_trace()  — insert one query record
+│                         get_traces() — return recent records as list of dicts
 │
-├── app.py             ← Gradio web UI (~200 lines). UI wiring + display formatting only.
+├── guardrails.py      ← Safety checks (Phase 4).
+│                         check_input()  — PII redaction + topic relevance (before retrieval)
+│                         check_output() — confidence threshold warning (after generation)
+│
+├── rag_query.py       ← CLI entry point. Arg parsing + print loop only.
+│                         python rag_query.py                  (interactive chat)
+│                         python rag_query.py --model qwen     (override model)
+│                         python rag_query.py --traces         (show last 10 logged queries)
+│                         python rag_query.py --traces --n 25  (show last 25)
+│
+├── app.py             ← Gradio web UI. UI wiring + display formatting only.
 │                         python app.py  →  http://127.0.0.1:7860
 │
 ├── docs/              ← Drop your PDF/TXT/DOCX files here. Never delete contents.
 ├── chroma_db/         ← Auto-created by ingest.py. NEVER DELETE — rebuilding = full re-ingest.
-├── obs_traces.db      ← Phase 3 (future): SQLite query log. Never delete. Never commit.
+├── obs_traces.db      ← Auto-created SQLite query log. Never delete. Never commit.
 ├── requirements.txt   ← Every Python library, with version pins.
-└── tests/             ← 108 automated tests. Run: pytest tests/ -v
+└── tests/             ← 138 automated tests. Run: pytest tests/ -v
 ```
 
 ---
@@ -161,6 +180,20 @@ reduction. For local CPU inference this is the sweet spot.
 |---|---|
 | `gradio >=5.0` | Browser-based chat UI with sources table, diagnostic panels, and token-by-token streaming. **Must be 5.x** — Gradio 4 pins an old `huggingface_hub` version that conflicts with `sentence-transformers 5.x`. |
 
+### Guardrails (Phase 4)
+
+| Library | Why It's Here |
+|---|---|
+| `presidio-analyzer` | Microsoft's PII detection engine. Identifies emails, SSNs, phone numbers, credit card numbers, etc. in query text using spacy NLP models. Runs locally — no data sent anywhere. |
+| `presidio-anonymizer` | Companion to presidio-analyzer. Replaces detected PII with type tags like `<EMAIL_ADDRESS>` or `<US_SSN>`. |
+| `spacy` | NLP framework that presidio-analyzer uses under the hood for named-entity recognition. Requires a language model download (see installation). |
+
+**After installing**, download the spacy English model (one-time):
+```powershell
+python -m spacy download en_core_web_sm
+```
+`en_core_web_sm` (~12 MB) is used instead of `en_core_web_lg` (~560 MB) to preserve RAM on the 12 GB laptop. Accuracy is slightly lower but sufficient for redacting common PII types.
+
 ### Testing
 
 | Library | Why It's Here |
@@ -222,17 +255,20 @@ pip install -r requirements.txt
 $env:CMAKE_ARGS="-DGGML_VULKAN=on"
 pip install llama-cpp-python --upgrade --force-reinstall --no-cache-dir
 
-# 5. Add your documents
+# 5. Download the spacy language model used by the PII guardrail (one-time, ~12 MB)
+python -m spacy download en_core_web_sm
+
+# 6. Add your documents
 #    Edit WATCH_DIRS in config.py to point to your document folders, OR
 #    drop files directly into docs/
 
-# 6. Build the vector database (run once; re-run when you add new docs)
+# 7. Build the vector database (run once; re-run when you add new docs)
 python ingest.py
 
-# 7. Verify
-pytest tests/ -v          # 108 tests should pass
+# 8. Verify everything works
+pytest tests/ -v          # 138 tests should pass
 
-# 8. Use it
+# 9. Use it
 python rag_query.py       # terminal chat
 python app.py             # browser UI at http://127.0.0.1:7860
 ```
@@ -245,7 +281,7 @@ python app.py             # browser UI at http://127.0.0.1:7860
 # Activate environment first
 .venv\Scripts\Activate.ps1
 
-# Web UI (recommended)
+# Web UI (recommended — streaming answer, all diagnostic panels)
 python app.py
 
 # CLI — default model (set by ACTIVE_MODEL in config.py)
@@ -255,6 +291,10 @@ python rag_query.py
 python rag_query.py --model nemotron
 python rag_query.py --model qwen
 python rag_query.py --model gemma
+
+# View query history (Phase 3 — Observability)
+python rag_query.py --traces         # last 10 queries
+python rag_query.py --traces --n 25  # last 25 queries
 
 # Add new documents then re-index (only new files are processed)
 python ingest.py
@@ -266,7 +306,117 @@ pytest tests/ -x          # stop on first failure
 
 ---
 
-## 9. ChromaDB — What It Stores and Why
+## 9. Observability — Query Trace Log (Phase 3)
+
+Every query is automatically recorded to `obs_traces.db` (SQLite, auto-created, gitignored).
+This lets you debug bad answers retrospectively — the same pattern as LangSmith or Arize
+in production, but fully offline using Python's built-in `sqlite3`.
+
+**What gets logged per query:**
+
+| Column | Contents |
+|---|---|
+| `timestamp` | When the query ran (ISO format) |
+| `model` | Which model answered (`nemotron`, `gemma`, `qwen`) |
+| `query` | The question asked (after PII redaction if applicable) |
+| `top_chunk` | Text of the highest-ranked retrieved chunk |
+| `top_score` | Reranker score of that chunk (NULL when reranker off) |
+| `num_chunks` | How many chunks were passed to the LLM |
+| `prompt` | Full formatted prompt sent to the LLM (NULL if `log_prompt=False`) |
+| `answer` | LLM's generated answer |
+| `latency_ms` | Total pipeline time in milliseconds |
+
+**Config flags** in `OBSERVABILITY_CONFIG`:
+- `enabled: False` — disables all logging
+- `log_prompt: False` — skips storing the full prompt (saves disk space)
+
+**View traces in the CLI:**
+```powershell
+python rag_query.py --traces        # last 10
+python rag_query.py --traces --n 50 # last 50
+```
+
+**Query the raw database directly** (standard SQL):
+```powershell
+python -c "
+import sqlite3
+conn = sqlite3.connect('./obs_traces.db')
+for row in conn.execute('SELECT id, model, latency_ms, answer FROM traces ORDER BY id DESC LIMIT 5'):
+    print(row)
+"
+```
+
+**Blocked queries are never logged.** If the topic guardrail blocks a question, nothing is
+written to `obs_traces.db` — only queries that reached the LLM appear in the log.
+
+---
+
+## 10. Guardrails — Safety Checks (Phase 4)
+
+Three lightweight checks run on every query. None require an additional LLM — they reuse
+components already in memory.
+
+### Layer 1 — PII Detection (input, before retrieval)
+
+Scans the query for personally identifiable information: email addresses, SSNs, phone numbers,
+credit card numbers, etc. using Microsoft's Presidio library (local, offline).
+
+**What it does:** redacts PII and continues — it does NOT block the query.
+
+```
+You: My SSN is 123-45-6789, what does my resume say about leadership?
+[Guardrail] PII detected and redacted from query
+→ Pipeline receives: "My SSN is <US_SSN>, what does my resume say about leadership?"
+```
+
+PII is replaced with type tags like `<EMAIL_ADDRESS>`, `<US_SSN>`, `<PHONE_NUMBER>`.
+The redacted query (not the original) is what gets stored in `obs_traces.db`.
+
+**Config:** `pii_detection: False` to disable.
+
+### Layer 2 — Topic Relevance (input, before retrieval)
+
+Embeds the query and compares it to your indexed documents using cosine similarity.
+If the question is completely unrelated to your document collection, there's nothing
+useful to retrieve — this layer blocks the query rather than letting the LLM hallucinate.
+
+```
+You: What is the weather in Dallas this weekend?
+[Guardrail] Blocked: off-topic
+```
+
+Uses the already-loaded `HuggingFaceEmbeddings` instance — **zero extra RAM**.
+
+**Config:**
+- `topic_relevance: False` to disable
+- `topic_threshold: 0.25` — queries scoring below this are blocked.
+  Raise toward 0.5 for stricter filtering; lower toward 0.1 to allow more through.
+
+### Layer 3 — Confidence Threshold (output, after generation)
+
+Checks the reranker's top score after the answer is generated. A low score means the best
+retrieved chunk was not very relevant — the LLM may be extrapolating or hallucinating.
+This layer warns rather than blocks, so you still see the answer.
+
+```
+Assistant: Based on the documents, ...
+⚠  Low confidence — answer may not be grounded in your documents.
+```
+
+Skipped when the reranker is disabled (no score to compare against).
+
+**Config:**
+- `confidence_threshold: 0.50` — scores below this trigger the warning.
+  Raise to catch more borderline answers; lower to reduce false warnings.
+
+### Disabling guardrails entirely
+
+Set `GUARDRAILS_CONFIG["enabled"] = False` in `config.py` to bypass all three layers
+with zero overhead. Useful for A/B comparison or when guardrails are too aggressive.
+
+---
+
+## 12. ChromaDB — What It Stores and Why
 
 For each chunk of text, ChromaDB stores:
 - **Embedding vector** — a list of 384 numbers encoding the chunk's meaning (~1.5 KB)
@@ -284,7 +434,7 @@ incompatible vector spaces.
 
 ---
 
-## 10. GPU Layer Settings
+## 13. GPU Layer Settings
 
 ```
 n_gpu_layers = 0   → CPU only; Vulkan acceleration wasted
@@ -306,7 +456,7 @@ If this line is absent — stop and check your Vulkan SDK installation before pr
 
 ---
 
-## 11. Troubleshooting
+## 14. Troubleshooting
 
 ### "Vulkan line not in startup logs"
 The Vulkan SDK is not installed, or `llama-cpp-python` was not compiled with `-DGGML_VULKAN=on`.
@@ -343,13 +493,30 @@ You have Gradio 4 installed. Upgrade to Gradio 5:
 pip install "gradio>=5.0,<6.0" --upgrade
 ```
 
+### "Everything gets blocked as off-topic"
+The `topic_threshold` in `GUARDRAILS_CONFIG` may be too high for your document collection,
+or your ChromaDB index may be empty. Check: `python rag_query.py --traces` — if no traces
+exist, run `python ingest.py` first. If docs are indexed, lower `topic_threshold` to `0.10`.
+
+### "PII redaction is removing things it shouldn't"
+Presidio uses en_core_web_sm which is less accurate than the large model. False positives
+(over-redaction) are rare but possible. Set `pii_detection: False` in `GUARDRAILS_CONFIG`
+to disable that layer, or switch to `en_core_web_lg` for better accuracy at the cost of
+~560 MB RAM.
+
+### "obs_traces.db keeps growing"
+The file accumulates all query history indefinitely. To reset it:
+```powershell
+Remove-Item obs_traces.db   # deletes the file; it will be auto-recreated on next query
+```
+
 ### Adding new documents
 Drop files into any `WATCH_DIRS` folder and re-run `python ingest.py`.
 Only new files are processed — existing vectors are preserved.
 
 ---
 
-## 12. What "Fully Offline" Means
+## 15. What "Fully Offline" Means
 
 After initial setup, this system makes **zero network calls** during operation:
 
@@ -363,15 +530,17 @@ Your documents never leave your machine.
 
 ---
 
-## 13. Phase Roadmap
+## 14. Phase Roadmap
 
 | Phase | Status | What It Adds |
 |---|---|---|
 | Phase 1 — Baseline RAG | ✅ Complete | ingest, embed, retrieve, generate |
 | Phase 2 — Reranking | ✅ Complete | cross-encoder scores all top_k; keeps top_n for LLM |
 | Gradio UI | ✅ Complete | streaming answer, sources table, diagnostic panels |
-| Phase 3 — Observability | ⏳ Next | SQLite trace log, `--traces` CLI flag |
-| Phase 4 — Guardrails | ⏳ Future | PII redaction (presidio), topic relevance, confidence threshold |
+| Phase 3 — Observability | ✅ Complete | SQLite trace log (`obs_traces.db`), `--traces` CLI flag |
+| Phase 4 — Guardrails | ✅ Complete | PII redaction (presidio), topic relevance check, confidence threshold |
+
+**All four phases complete.** 138 tests green.
 
 ---
 
