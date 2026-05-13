@@ -94,6 +94,30 @@ class TestRerank:
             result = rerank("query", docs, top_n=2)
         assert len(result) == 2
 
+    def test_cross_encoder_instantiated_once_across_calls(self):
+        """CrossEncoder must be loaded once and reused — not reloaded per call."""
+        docs = _make_docs(3)
+        # Patch the module-level cache to empty so this test is independent of order
+        with patch("reranker._encoder_cache", {}):
+            with patch("reranker.CrossEncoder") as mock_ce:
+                mock_ce.return_value.predict.return_value = [0.5, 0.3, 0.1]
+                from reranker import rerank
+                rerank("query one", docs, top_n=3)
+                rerank("query two", docs, top_n=3)
+        # Constructor must have been called exactly once despite two rerank() calls
+        assert mock_ce.call_count == 1, (
+            f"CrossEncoder instantiated {mock_ce.call_count} times — "
+            "should be 1 (cached after first load)"
+        )
+
+    def test_warm_up_populates_encoder_cache(self):
+        """warm_up() must pre-load the encoder so the first query doesn't block."""
+        with patch("reranker._encoder_cache", {}) as empty_cache:
+            with patch("reranker.CrossEncoder") as mock_ce:
+                from reranker import warm_up
+                warm_up()
+        mock_ce.assert_called_once()
+
     def test_disabled_flag_bypasses_reranker(self):
         """When RERANKER_CONFIG['enabled'] is False, rerank() must not be called."""
         docs = _make_docs(3)

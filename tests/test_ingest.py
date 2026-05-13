@@ -221,6 +221,13 @@ class TestPromptBuilder:
         assert "<|im_start|>" in prompt
         assert "<|im_end|>" in prompt
 
+    def test_qwen_prompt_disables_thinking_mode(self):
+        # Qwen3 outputs a <think> block that consumes tokens before answering.
+        # /no_think in the user turn is the official soft switch to disable it.
+        from rag_query import build_prompt
+        prompt = build_prompt("qwen", "some context", "what is RAG?")
+        assert "/no_think" in prompt
+
     def test_nemotron_prompt_has_correct_tags(self):
         from rag_query import build_prompt
         prompt = build_prompt("nemotron", "some context", "what is RAG?")

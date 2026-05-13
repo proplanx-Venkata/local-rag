@@ -17,6 +17,22 @@ from config import RERANKER_CONFIG
 
 logger = logging.getLogger(__name__)
 
+# Module-level cache so the CrossEncoder is loaded once per model name per session.
+# Loading is ~1–2 s and 90 MB — doing it per query would stall every answer.
+_encoder_cache: dict[str, CrossEncoder] = {}
+
+
+def _get_encoder(model_name: str) -> CrossEncoder:
+    if model_name not in _encoder_cache:
+        logger.debug("Loading CrossEncoder: %s", model_name)
+        _encoder_cache[model_name] = CrossEncoder(model_name)
+    return _encoder_cache[model_name]
+
+
+def warm_up(model_name: str = None) -> None:
+    """Pre-load the cross-encoder at startup so the first query doesn't stall."""
+    _get_encoder(model_name or RERANKER_CONFIG["model"])
+
 
 def rerank(
     query: str,
@@ -41,7 +57,7 @@ def rerank(
         return []
 
     model_name = model_name or RERANKER_CONFIG["model"]
-    ce = CrossEncoder(model_name)
+    ce = _get_encoder(model_name)
 
     # Feed every (query, chunk) pair to the cross-encoder simultaneously.
     # predict() returns a numpy array of relevance scores, one per pair.

@@ -56,7 +56,7 @@ from config import (
     MODEL_PATH, LLM_CONFIG, RETRIEVAL_CONFIG, RERANKER_CONFIG,
     CHROMA_DIR, EMBED_MODEL, ACTIVE_MODEL, AVAILABLE_MODELS, HISTORY_TURNS
 )
-from reranker import rerank
+from reranker import rerank, warm_up
 
 # Chroma: the LangChain wrapper around ChromaDB.
 # It provides a Python object that makes it easy to query the vector database
@@ -187,8 +187,10 @@ def build_prompt(
             # Current user question with context injected.
             + "<|im_start|>user\n"
               f"CONTEXT:\n{context}\n\n"
-              f"QUESTION: {question}<|im_end|>\n"
+              f"QUESTION: {question} /no_think<|im_end|>\n"
             # Open assistant tag — model fills this in with its answer.
+            # /no_think above disables Qwen3's chain-of-thought <think> block,
+            # which would otherwise consume the entire max_tokens budget.
             "<|im_start|>assistant\n"
         )
 
@@ -320,6 +322,11 @@ def main():
     # they are not comparable.  Using a different model here would mean your
     # question vector has nothing in common with the stored document vectors,
     # and similarity search would return garbage.
+
+    if RERANKER_CONFIG["enabled"]:
+        print("Loading reranker ...")
+        warm_up()
+        print(f"  Reranker ready: {RERANKER_CONFIG['model']}\n")
 
     print("Loading embedding model ...")
     embeddings = HuggingFaceEmbeddings(
