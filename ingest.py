@@ -443,16 +443,6 @@ def ingest() -> None:
         print(f"      {len(all_docs)} docs scanned for PII\n")
 
     # -------------------------------------------------------------------------
-    # STEP 1c: Enrich documents with path-derived context
-    # Prepends [Context: Folder › Sub | Document: file.pdf | Page: N] to each
-    # chunk so the embedding captures organisational hierarchy, not just content.
-    # -------------------------------------------------------------------------
-
-    print("[1c/4] Enriching documents with path context ...")
-    all_docs = enrich_documents(all_docs, WATCH_DIRS)
-    print(f"      {len(all_docs)} docs enriched\n")
-
-    # -------------------------------------------------------------------------
     # STEP 2: Split documents into chunks
     # -------------------------------------------------------------------------
 
@@ -468,7 +458,16 @@ def ingest() -> None:
     # list of smaller Document objects — one per chunk.
     # Each chunk inherits the metadata (source file path, page number) from its parent.
     chunks = splitter.split_documents(all_docs)
-    print(f"      {len(chunks)} chunks total\n")
+    print(f"      {len(chunks)} chunks total")
+
+    # -------------------------------------------------------------------------
+    # STEP 2b: Enrich every chunk with path-derived context
+    # Done AFTER splitting so the prefix appears in every chunk's embedding,
+    # not just the first chunk of each page.
+    # -------------------------------------------------------------------------
+
+    chunks = enrich_documents(chunks, WATCH_DIRS)
+    print(f"      {len(chunks)} chunks enriched with path context\n")
 
     # -------------------------------------------------------------------------
     # STEP 3: Generate IDs and find which chunks are already in ChromaDB
