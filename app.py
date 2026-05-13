@@ -279,6 +279,7 @@ def build_ui() -> gr.Blocks:
                 narration_box = gr.Textbox(
                     label="What just happened",
                     lines=2,
+                    max_lines=3,
                     interactive=False,
                 )
 
@@ -308,9 +309,10 @@ def build_ui() -> gr.Blocks:
         with gr.Accordion("Context Passed to Model", open=False):
             context_box = gr.Textbox(
                 lines=15,
+                max_lines=15,
                 interactive=False,
                 show_copy_button=True,
-                label=None,
+                show_label=False,
             )
 
         # ------------------------------------------------------------------
@@ -328,24 +330,27 @@ def build_ui() -> gr.Blocks:
             gr.Markdown("### Token Budget")
             token_budget_box = gr.Textbox(
                 lines=5,
+                max_lines=5,
                 interactive=False,
-                label=None,
+                show_label=False,
             )
 
             gr.Markdown("### Active Model Configuration")
             model_config_box = gr.Textbox(
                 lines=9,
+                max_lines=9,
                 interactive=False,
-                label=None,
+                show_label=False,
             )
 
-            with gr.Accordion("Full Prompt Sent to LLM", open=False):
-                full_prompt_box = gr.Textbox(
-                    lines=20,
-                    interactive=False,
-                    show_copy_button=True,
-                    label=None,
-                )
+            gr.Markdown("### Full Prompt Sent to LLM")
+            full_prompt_box = gr.Textbox(
+                lines=20,
+                max_lines=20,
+                interactive=False,
+                show_copy_button=True,
+                show_label=False,
+            )
 
         # ------------------------------------------------------------------
         # WIRE UP COMPONENTS
