@@ -188,10 +188,10 @@ def build_prompt(
             + "<|im_start|>user\n"
               f"CONTEXT:\n{context}\n\n"
               f"QUESTION: {question} /no_think<|im_end|>\n"
-            # Open assistant tag — model fills this in with its answer.
-            # /no_think above disables Qwen3's chain-of-thought <think> block,
-            # which would otherwise consume the entire max_tokens budget.
-            "<|im_start|>assistant\n"
+            # Pre-fill an empty <think> block so Qwen3 treats thinking as done.
+            # /no_think is the soft switch; the empty block is the hard prefill —
+            # both are needed for raw llama-cpp completion mode.
+            "<|im_start|>assistant\n<think>\n\n</think>\n\n"
         )
 
     # -------------------------------------------------------------------------
@@ -242,8 +242,9 @@ STOP_TOKENS = {
     # Gemma: stop when it starts a new turn (either direction)
     "gemma":    ["<end_of_turn>", "<start_of_turn>"],
 
-    # Qwen: stop when it closes the current assistant block or starts a new block
-    "qwen":     ["<|im_end|>", "<|im_start|>"],
+    # Qwen: stop on turn boundaries; also stop on <think> as a fallback guard
+    # in case the model ignores the /no_think + prefill suppression.
+    "qwen":     ["<|im_end|>", "<|im_start|>", "<think>"],
 
     # Nemotron: stop when it starts any new speaker block
     "nemotron": ["<extra_id_1>", "<extra_id_0>"],

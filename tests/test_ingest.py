@@ -222,11 +222,12 @@ class TestPromptBuilder:
         assert "<|im_end|>" in prompt
 
     def test_qwen_prompt_disables_thinking_mode(self):
-        # Qwen3 outputs a <think> block that consumes tokens before answering.
-        # /no_think in the user turn is the official soft switch to disable it.
+        # /no_think is the soft switch; the prefilled empty <think></think> block
+        # is the hard suppression needed for llama-cpp raw completion mode.
         from rag_query import build_prompt
         prompt = build_prompt("qwen", "some context", "what is RAG?")
         assert "/no_think" in prompt
+        assert "<think>\n\n</think>" in prompt
 
     def test_nemotron_prompt_has_correct_tags(self):
         from rag_query import build_prompt
