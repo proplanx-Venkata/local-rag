@@ -1,0 +1,31 @@
+# Vector store — rebuild requires full re-ingest
+chroma_db/
+
+# Model files — user-managed, multi-GB binaries
+*.gguf
+
+# Environment / secrets
+.env
+
+# Observability DB — audit trail, never commit
+obs_traces.db
+
+# Logs
+*.log
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Pytest cache
+.pytest_cache/
+
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+
+# OS
+.DS_Store
+Thumbs.db

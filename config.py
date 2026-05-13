@@ -1,0 +1,217 @@
+# config.py
+#
+# PURPOSE: Single source of truth for every setting in this project.
+# Nothing is hard-coded in ingest.py or rag_query.py — they all read from here.
+# To change a setting, change it ONLY in this file.
+
+import os   # Python's built-in library for working with file paths and the operating system
+
+
+# =============================================================================
+# SECTION 1 — WHERE YOUR AI MODELS LIVE ON DISK
+# =============================================================================
+
+# The root folder where LM Studio stores all its downloaded models.
+# The "r" before the string means "raw string" — tells Python not to treat
+# backslashes as special characters (important on Windows paths).
+_LMS = r"C:\Users\vedan\.lmstudio\models\lmstudio-community"
+
+# A dictionary (lookup table) mapping a short nickname to the full file path
+# of each model's .gguf file.  A .gguf file is a compressed AI model binary.
+#
+# os.path.join() glues folder names together with the correct separator for
+# your operating system (backslash on Windows, forward-slash on Mac/Linux).
+AVAILABLE_MODELS = {
+
+    # "nemotron" is the nickname we use to select this model.
+    # Dense 4B means it has 4 billion parameters packed tightly (no skipping).
+    # Q4_K_M is the quantisation level — think of it as the "compression ratio".
+    # Lower quality = smaller file = faster, less RAM.  Q4_K_M is a good balance.
+    "nemotron": os.path.join(_LMS, "NVIDIA-Nemotron-3-Nano-4B-GGUF",
+                             "NVIDIA-Nemotron-3-Nano-4B-Q4_K_M.gguf"),
+
+    # Gemma is a Mixture-of-Experts (MoE) model.  MoE means only ~4B parameters
+    # are active per token, but the full weight file is much larger (~27B total).
+    # Good at following instructions precisely.
+    "gemma":    os.path.join(_LMS, "gemma-4-E4B-it-GGUF",
+                             "gemma-4-E4B-it-Q4_K_M.gguf"),
+
+    # Qwen is a true 9B dense model — 9 billion parameters, all active.
+    # Highest quality answers but also slowest and most RAM-hungry.
+    "qwen":     os.path.join(_LMS, "Qwen3.5-9B-GGUF",
+                             "Qwen3.5-9B-Q4_K_M.gguf"),
+}
+
+# Multimodal projector files allow the model to accept image input alongside text.
+# We do NOT load these for our text-only RAG pipeline.
+# They are listed here only so future vision/image RAG work can find them easily.
+MMPROJ_PATHS = {
+    "gemma": os.path.join(_LMS, "gemma-4-E4B-it-GGUF",
+                          "mmproj-gemma-4-E4B-it-BF16.gguf"),
+    "qwen":  os.path.join(_LMS, "Qwen3.5-9B-GGUF",
+                          "mmproj-Qwen3.5-9B-BF16.gguf"),
+    # nemotron has no mmproj because it is text-only by design
+}
+
+
+# =============================================================================
+# SECTION 2 — WHICH MODEL TO USE BY DEFAULT
+# =============================================================================
+
+# This is the model that loads when you run  python rag_query.py  with no flags.
+# Change this string to "gemma" or "qwen" to switch the default.
+ACTIVE_MODEL = "qwen"
+
+# Look up the full file path for the chosen model and store it in MODEL_PATH.
+# AVAILABLE_MODELS["nemotron"] returns the path we set above.
+MODEL_PATH = AVAILABLE_MODELS[ACTIVE_MODEL]
+
+
+# =============================================================================
+# SECTION 3 — GPU LAYER SETTINGS (Vulkan / Intel Iris Plus iGPU)
+# =============================================================================
+#
+# Your Intel Iris Plus is a UMA (Unified Memory Architecture) GPU — it shares
+# system RAM with the CPU rather than having its own dedicated VRAM.
+#
+# llama.cpp can offload some model "layers" to the GPU to speed up the initial
+# prompt processing (called prefill).  Token generation (the actual word-by-word
+# output) stays on the CPU regardless.
+#
+# n_gpu_layers = 0  → everything on CPU, Vulkan acceleration wasted
+# n_gpu_layers = 99 → tries to push everything to GPU, exhausts shared RAM → crash
+# The right answer is partial offload tuned per model size:
+
+GPU_LAYERS_PER_MODEL = {
+    "nemotron": 10,   # 2.64 GB model, lightest — can afford more GPU layers
+    "gemma":     8,   # 4.97 GB on disk but MoE loads more into RAM — be conservative
+    "qwen":      8,   # 5.24 GB dense model, heaviest — conservative to avoid OOM
+}
+
+
+# =============================================================================
+# SECTION 4 — LLM RUNTIME SETTINGS
+# =============================================================================
+
+LLM_CONFIG = {
+    # n_ctx: the maximum number of tokens (roughly, words) the model can "see"
+    # at once — including your question, the retrieved document chunks, and its
+    # own answer so far.  4096 is safe for 12 GB RAM.  Drop to 2048 if you get
+    # out-of-memory errors.
+    "n_ctx": 4096,
+
+    # n_threads: how many CPU cores to use for inference.
+    # Your i7 has 8 logical cores.  We leave 2 free for Windows and background
+    # tasks so the system stays responsive while the model is running.
+    "n_threads": 6,
+
+    # Look up the correct GPU layer count for whichever model is active.
+    "n_gpu_layers": GPU_LAYERS_PER_MODEL[ACTIVE_MODEL],
+
+    # temperature controls how "creative" vs "factual" the output is.
+    # 0.0 = always picks the most probable next word (deterministic, robotic).
+    # 1.0 = very creative, sometimes makes things up.
+    # 0.1 is intentionally low here — we want factual RAG answers, not creativity.
+    "temperature": 0.1,
+
+    # max_tokens: the model stops generating after this many tokens even if it
+    # hasn't finished its thought.  512 tokens ≈ ~380 words — enough for a
+    # thorough answer without running forever.
+    "max_tokens": 512,
+
+    # verbose: when True, llama.cpp prints detailed startup logs including the
+    # critical Vulkan detection line:
+    #   ggml_vulkan: Using Intel(R) Iris(R) ... | uma: 1 | fp16: 1
+    # Set to True temporarily if you want to verify GPU acceleration is active.
+    "verbose": False,
+}
+
+
+# =============================================================================
+# SECTION 5 — RETRIEVAL SETTINGS
+# =============================================================================
+
+RETRIEVAL_CONFIG = {
+    # chunk_size: when we ingest a document, we break it into pieces this many
+    # characters long.  500 chars ≈ ~80 words, roughly one paragraph.
+    # Smaller chunks = more precise retrieval but less surrounding context.
+    # Larger chunks = more context but the model may miss the specific answer.
+    "chunk_size": 500,
+
+    # chunk_overlap: adjacent chunks share this many characters at their boundary.
+    # This prevents an answer from being split across two chunks and missed.
+    # e.g. if a sentence starts at character 490 of one chunk, it also appears
+    # at the start of the next chunk (overlap = 50 chars).
+    "chunk_overlap": 50,
+
+    # top_k: how many chunks to retrieve from ChromaDB for each question.
+    # The 6 most relevant chunks are assembled into the "context" the model reads.
+    # Higher = more context but slower and uses more of the n_ctx token budget.
+    "top_k": 6,
+}
+
+
+# =============================================================================
+# SECTION 6 — FILE PATHS AND OPERATIONAL SETTINGS
+# =============================================================================
+
+# The original single docs folder.  Kept so old code and tests don't break.
+# New code uses WATCH_DIRS (below) instead.
+DOCS_DIR = "./docs"
+
+# Where ChromaDB stores its vector database on disk.
+# ChromaDB is the database that holds the numerical "embeddings" of all your
+# document chunks — these are what make similarity search possible.
+CHROMA_DIR = "./chroma_db"
+
+# Where the test files live.
+TESTS_DIR = "./tests"
+
+# The name of the sentence-embedding model downloaded from HuggingFace.
+# "all-MiniLM-L6-v2" is a small (~22 MB), fast model that converts text into
+# a list of 384 numbers (a "vector") that captures the meaning of the text.
+# Two passages about the same topic will have similar vectors — that's how
+# ChromaDB finds relevant chunks when you ask a question.
+# Another good option is "bge-small-en-v1.5", which is slightly larger and more accurate but slower.
+EMBED_MODEL = "all-MiniLM-L6-v2"
+# EMBED_MODEL = "bge-small-en-v1.5" --- IGNORE ---
+
+# Path to the ingest log file.  Written (and overwritten) every time you run
+# ingest.py so you can see exactly which files were indexed, skipped, or failed.
+INGEST_LOG = "./ingest.log"
+
+# ChromaDB rejects a single write call that contains more than 5461 documents.
+# We split our chunks into batches of this size to stay safely under that limit.
+INGEST_BATCH_SIZE = 500
+
+
+# =============================================================================
+# SECTION 7 — DIRECTORIES TO INDEX
+# =============================================================================
+#
+# List every parent folder you want the RAG system to know about.
+# ingest.py will walk each folder recursively — every sub-folder is included.
+# Supported file types: .pdf, .txt, .docx
+#
+# After adding a new folder OR dropping new files into an existing folder,
+# just re-run:   python ingest.py
+# Only files not already in ChromaDB will be processed — existing ones are skipped.
+
+WATCH_DIRS = [
+    # Add or remove paths here.  Use raw strings (r"...") for Windows paths
+    # so backslashes are treated literally.
+    # r"D:\My Documents\Reports",    ← example, commented out
+    r"C:\Users\vedan\Documents\eBooks",
+    r"C:\Users\vedan\Documents\Business",
+]
+
+
+# =============================================================================
+# SECTION 8 — CONVERSATION MEMORY
+# =============================================================================
+
+# How many previous question-answer pairs to include in each new prompt.
+# Setting this to 2 means the model can "remember" the last 2 exchanges,
+# which lets you ask follow-up questions like "what about X?" or "expand on that".
+# Higher values use more of your n_ctx token budget per query.
+HISTORY_TURNS = 2
