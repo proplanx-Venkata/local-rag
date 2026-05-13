@@ -119,13 +119,19 @@ class TestRerank:
         mock_ce.assert_called_once()
 
     def test_disabled_flag_bypasses_reranker(self):
-        """When RERANKER_CONFIG['enabled'] is False, rerank() must not be called."""
+        """When RERANKER_CONFIG['enabled'] is False, rerank() must not be called.
+        Covered fully by test_pipeline.py::TestQueryPipelineReranker — this test
+        remains as a smoke-check that the pipeline respects the flag end-to-end."""
+        from pipeline import query_pipeline
+        from langchain_core.documents import Document
         docs = _make_docs(3)
-        import rag_query
+        mock_retriever = MagicMock()
+        mock_retriever.invoke.return_value = docs
+        mock_llm = MagicMock()
+        mock_llm.return_value = {"choices": [{"text": "ans"}]}
         disabled_cfg = {"enabled": False, "model": "x", "top_n": 3}
-        with patch.object(rag_query, "RERANKER_CONFIG", disabled_cfg):
-            with patch.object(rag_query, "rerank") as mock_rerank:
-                result_docs, result_scores = rag_query.run_reranking("query", docs)
+        with patch("pipeline.rerank") as mock_rerank, \
+             patch("pipeline.RERANKER_CONFIG", disabled_cfg):
+            result = query_pipeline("query", mock_retriever, mock_llm, "nemotron", [])
         mock_rerank.assert_not_called()
-        assert result_docs == docs
-        assert result_scores == []
+        assert all(score is None for _, score in result["all_scored"])

@@ -29,8 +29,10 @@ local-rag/
 ├── CLAUDE.md              ← this file — Claude Code reads this first, every session
 ├── LOCAL_RAG_GUIDE.md     ← human reference doc (do not edit autonomously)
 ├── config.py              ← single source of truth for ALL settings — nothing is hardcoded elsewhere
+├── pipeline.py            ← shared logic layer: load_models(), query_pipeline(), build_prompt()
 ├── ingest.py              ← Phase 1: chunking → embedding → ChromaDB (index your docs)
-├── rag_query.py           ← Phase 1+: retrieval → rerank → guardrails → LLM → answer
+├── rag_query.py           ← CLI entry point — thin wrapper over pipeline.py
+├── app.py                 ← Gradio web UI — thin wrapper over pipeline.py (python app.py)
 ├── reranker.py            ← Phase 2: cross-encoder reranking module
 ├── observability.py       ← Phase 3: SQLite trace logger
 ├── guardrails.py          ← Phase 4: PII + topic + confidence checks
@@ -39,7 +41,9 @@ local-rag/
 ├── obs_traces.db          ← auto-created SQLite log. Never delete. Never commit to git.
 ├── tests/                 ← TDD test suite. Must exist. Must be green before any commit.
 │   ├── test_ingest.py     ← tests for ingest.py and config.py
+│   ├── test_pipeline.py   ← tests for pipeline.py (query_pipeline, build_prompt)
 │   ├── test_reranker.py   ← tests for reranker.py (Phase 2)
+│   ├── test_app.py        ← tests for app.py Gradio UI
 │   ├── test_observability.py ← tests for observability.py (Phase 3)
 │   └── test_guardrails.py ← tests for guardrails.py (Phase 4)
 ├── requirements.txt       ← pinned dependencies — every new library goes here immediately
@@ -766,5 +770,14 @@ test_ingest.py. Vulkan confirmed active. Real model paths set and verified. Proc
 `[2026-05-12] — Phase 2 complete. reranker.py built. cross-encoder/ms-marco-MiniLM-L-6-v2.
 top_k raised to 10, top_n=3. enabled flag works. run_reranking() helper in rag_query.py.
 Sources display shows reranker scores. 51 tests green. Proceed to Phase 3.`
+
+`[2026-05-13] — Major refactor + Gradio UI (not a numbered phase, done between Phase 2 and 3).
+pipeline.py created as shared logic layer: load_models(), query_pipeline(), build_prompt().
+rag_query.py gutted to thin CLI wrapper (~50 lines) — CLI behavior identical to before.
+app.py = Gradio 5.x UI at http://127.0.0.1:7860. Panels: answer, narration (plain-English
+pipeline summary), sources (all top_k with Kept? col), context, diagnostic (timings/token
+budget/model config/full prompt). STOP_TOKENS moved to config.py. run_reranking() removed
+(absorbed into query_pipeline()). Gradio 5.50.0 required — 4.x incompatible with
+huggingface_hub>=1.0. gr.Chatbot uses type="tuples". 108 tests green. Proceed to Phase 3.`
 
 <!-- Claude Code: append your handoff note here after completing each phase -->

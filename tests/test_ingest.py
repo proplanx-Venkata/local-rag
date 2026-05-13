@@ -210,13 +210,13 @@ class TestChunking:
 class TestPromptBuilder:
 
     def test_gemma_prompt_has_correct_tags(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         prompt = build_prompt("gemma", "some context", "what is RAG?")
         assert "<start_of_turn>" in prompt
         assert "<end_of_turn>" in prompt
 
     def test_qwen_prompt_has_correct_tags(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         prompt = build_prompt("qwen", "some context", "what is RAG?")
         assert "<|im_start|>" in prompt
         assert "<|im_end|>" in prompt
@@ -224,25 +224,25 @@ class TestPromptBuilder:
     def test_qwen_prompt_disables_thinking_mode(self):
         # /no_think is the soft switch; the prefilled empty <think></think> block
         # is the hard suppression needed for llama-cpp raw completion mode.
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         prompt = build_prompt("qwen", "some context", "what is RAG?")
         assert "/no_think" in prompt
         assert "<think>\n\n</think>" in prompt
 
     def test_nemotron_prompt_has_correct_tags(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         prompt = build_prompt("nemotron", "some context", "what is RAG?")
         assert "<extra_id_0>" in prompt
         assert "<extra_id_1>" in prompt
 
     def test_prompt_includes_context(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         context = "RAG stands for Retrieval-Augmented Generation."
         prompt = build_prompt("nemotron", context, "what is RAG?")
         assert context in prompt, "Prompt must contain the retrieved context"
 
     def test_prompt_includes_question(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         question = "what is RAG?"
         prompt = build_prompt("nemotron", "some context", question)
         assert question in prompt, "Prompt must contain the user question"
@@ -356,32 +356,32 @@ class TestChunkId:
 class TestConversationHistory:
 
     def test_no_history_arg_matches_empty_history(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         assert build_prompt("gemma", "ctx", "Q?") == build_prompt("gemma", "ctx", "Q?", history=[])
 
     def test_gemma_includes_history(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         history = [("prev question", "prev answer")]
         prompt = build_prompt("gemma", "ctx", "new question", history=history)
         assert "prev question" in prompt
         assert "prev answer" in prompt
 
     def test_qwen_includes_history(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         history = [("prev question", "prev answer")]
         prompt = build_prompt("qwen", "ctx", "new question", history=history)
         assert "prev question" in prompt
         assert "prev answer" in prompt
 
     def test_nemotron_includes_history(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         history = [("prev question", "prev answer")]
         prompt = build_prompt("nemotron", "ctx", "new question", history=history)
         assert "prev question" in prompt
         assert "prev answer" in prompt
 
     def test_history_truncated_to_configured_turns(self):
-        from rag_query import build_prompt
+        from pipeline import build_prompt
         from config import HISTORY_TURNS
         history = [(f"question{i}", f"answer{i}") for i in range(HISTORY_TURNS + 2)]
         prompt = build_prompt("gemma", "ctx", "new q", history=history)

@@ -242,3 +242,27 @@ WATCH_DIRS = [
 # which lets you ask follow-up questions like "what about X?" or "expand on that".
 # Higher values use more of your n_ctx token budget per query.
 HISTORY_TURNS = 2
+
+
+# =============================================================================
+# SECTION 9 — MODEL-SPECIFIC STOP TOKENS
+# =============================================================================
+#
+# These strings tell llama.cpp to stop generating the moment a new speaker
+# turn begins.  Without them the model would keep writing indefinitely,
+# eventually inventing what the user would say next.
+#
+# Each model was trained with a different chat format, so the stop tokens
+# are different for each.  They match the opening tags used in build_prompt().
+
+STOP_TOKENS = {
+    # Gemma: stop on any new turn boundary (user or model side)
+    "gemma":    ["<end_of_turn>", "<start_of_turn>"],
+
+    # Qwen: stop on turn boundaries; <think> is a fallback guard in case
+    # the model ignores the /no_think + prefill suppression in build_prompt().
+    "qwen":     ["<|im_end|>", "<|im_start|>", "<think>"],
+
+    # Nemotron: stop when any new speaker block begins
+    "nemotron": ["<extra_id_1>", "<extra_id_0>"],
+}
