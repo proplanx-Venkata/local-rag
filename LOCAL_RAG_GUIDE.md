@@ -1,7 +1,7 @@
 # Local RAG — Reference Guide
 ### Hardware: Intel i7 | 12 GB RAM | Intel Iris Plus (Vulkan) | Windows 11
 ### Models: Nemotron-3-Nano-4B · Gemma-4-E4B (MoE) · Qwen3.5-9B (GGUF Q4_K_M)
-### Status: All four phases complete — 138 tests green
+### Status: All four phases complete + path context enrichment — 156 tests green
 
 ---
 
@@ -77,7 +77,7 @@ Local-RAG/
 ├── chroma_db/         ← Auto-created by ingest.py. NEVER DELETE — rebuilding = full re-ingest.
 ├── obs_traces.db      ← Auto-created SQLite query log. Never delete. Never commit.
 ├── requirements.txt   ← Every Python library, with version pins.
-└── tests/             ← 138 automated tests. Run: pytest tests/ -v
+└── tests/             ← 156 automated tests. Run: pytest tests/ -v
 ```
 
 ---
@@ -163,7 +163,7 @@ reduction. For local CPU inference this is the sweet spot.
 | `langchain` + `langchain-community` + `langchain-text-splitters` | `RecursiveCharacterTextSplitter` (chunks docs), `DirectoryLoader` (reads files), `Chroma` retriever wrapper. |
 | `langchain-huggingface` | `HuggingFaceEmbeddings` — bridges sentence-transformers and ChromaDB. Separate package since LangChain 0.2 split integrations. |
 | `chromadb` | Embedded vector database. Stores embeddings + chunk text on disk. Queries by cosine similarity in milliseconds. No server required. |
-| `sentence-transformers` | Two uses: (1) runs `all-MiniLM-L6-v2` to embed text into 384-dim vectors; (2) runs the cross-encoder reranker. |
+| `sentence-transformers` | Two uses: (1) runs `BAAI/bge-small-en-v1.5` to embed text into 384-dim vectors; (2) runs the cross-encoder reranker. |
 | `llama-cpp-python` | Python bindings for llama.cpp. Loads GGUF models, manages the KV cache, generates tokens. **Must be compiled with Vulkan support** — see install steps. |
 
 ### Document Loaders
@@ -209,12 +209,14 @@ These download automatically on first use via the HuggingFace cache
 
 | Model | Size | Used For | When Downloaded |
 |---|---|---|---|
-| `all-MiniLM-L6-v2` | ~22 MB | Converting text → 384-dim vectors for ChromaDB | First `python ingest.py` |
+| `BAAI/bge-small-en-v1.5` | ~130 MB | Converting text → 384-dim vectors for ChromaDB | First `python ingest.py` |
 | `cross-encoder/ms-marco-MiniLM-L-6-v2` | ~90 MB | Reranker: scores (query, chunk) pairs together | First `python rag_query.py` or `python app.py` |
 
 **Why these models?**
-- `all-MiniLM-L6-v2` — small, fast, well-tested on English text. Two passages about the same
-  topic will have similar vectors — that's how ChromaDB finds relevant chunks.
+- `BAAI/bge-small-en-v1.5` — slightly larger than the older MiniLM but meaningfully more accurate
+  at semantic similarity. Better retrieval quality directly improves the topic relevance guardrail
+  and the reranker's candidate pool. Note: specify the full `BAAI/` prefix in config — without it
+  HuggingFace looks in the wrong namespace and returns 401 Unauthorized.
 - `cross-encoder/ms-marco-MiniLM-L-6-v2` — trained on Microsoft's MARCO passage ranking
   dataset (real web search queries). Reads query + chunk *together* in one pass, producing a
   precise relevance score (vs. vector search which scores them separately). ~5ms per pair on CPU.
@@ -232,6 +234,8 @@ These download automatically on first use via the HuggingFace cache
 | **`pipeline.py` as a shared layer** | CLI (`rag_query.py`) and web UI (`app.py`) need identical logic. One place to maintain means Phase 3 observability hooks get added once and work in both. |
 | **`query_pipeline_stream()` for the UI** | Streaming yields tokens as generated so the answer box fills in real time. Without it the user waits 30–120 seconds in silence then sees the full answer at once. |
 | **Gradio 5.x** | `sentence-transformers 5.x` requires `huggingface_hub>=1.0`. Gradio 4 pinned an incompatible older version — direct conflict. Gradio 5 removed the pin. |
+| **Answer box is `gr.Markdown`** | Renders bold, headers, bullet lists, and code blocks from the LLM's answer. A plain `gr.Textbox` shows raw markdown syntax instead. |
+| **Path context enrichment on every chunk** | Organisational hierarchy (e.g. `Pepsico › VenusGeo-Consultants`) is prepended to each chunk's text *after* splitting, so every chunk's embedding includes the folder context — not just the first chunk of each page. |
 | **TDD throughout** | Models take 30s to load and use 3+ GB RAM. Mocking all heavy deps keeps the test suite at ~2 seconds. Prevents regressions across phases. |
 
 ---
@@ -266,7 +270,7 @@ python -m spacy download en_core_web_sm
 python ingest.py
 
 # 8. Verify everything works
-pytest tests/ -v          # 138 tests should pass
+pytest tests/ -v          # 156 tests should pass
 
 # 9. Use it
 python rag_query.py       # terminal chat
@@ -389,8 +393,10 @@ Uses the already-loaded `HuggingFaceEmbeddings` instance — **zero extra RAM**.
 
 **Config:**
 - `topic_relevance: False` to disable
-- `topic_threshold: 0.25` — queries scoring below this are blocked.
+- `topic_threshold: 0.40` — queries scoring below this are blocked.
   Raise toward 0.5 for stricter filtering; lower toward 0.1 to allow more through.
+  Note: set to 0.25 originally but raised to 0.40 after weather queries slipped through
+  because the indexed documents happened to contain weather-related content.
 
 ### Layer 3 — Confidence Threshold (output, after generation)
 
@@ -409,6 +415,20 @@ Skipped when the reranker is disabled (no score to compare against).
 - `confidence_threshold: 0.50` — scores below this trigger the warning.
   Raise to catch more borderline answers; lower to reduce false warnings.
 
+### Ingest-time PII scrubbing (optional)
+
+`scrub_pii_at_ingest: False` by default. Set to `True` only when indexing documents that
+genuinely contain sensitive PII — personal tax returns, HR records, medical notes.
+**Do NOT enable for published books or general documents** — presidio flags names, place
+names, and biographical details as PII, corrupting the very content you want to search.
+Requires a full re-ingest (delete `chroma_db/` then run `ingest.py`) to take effect.
+
+### en_core_web_sm vs. en_core_web_lg
+
+Presidio is explicitly configured to use `en_core_web_sm` (~12 MB). Without this explicit
+configuration it will auto-download `en_core_web_lg` (~400 MB) at first use. The small model
+is sufficient for detecting common PII types (SSN, email, phone, credit card).
+
 ### Disabling guardrails entirely
 
 Set `GUARDRAILS_CONFIG["enabled"] = False` in `config.py` to bypass all three layers
@@ -416,12 +436,51 @@ with zero overhead. Useful for A/B comparison or when guardrails are too aggress
 
 ---
 
+## 11. Path Context Enrichment
+
+Every chunk stored in ChromaDB includes a plain-text context header prepended to the content:
+
+```
+[Context: Pepsico › VenusGeo-Consultants | Document: W4_2024.pdf | Page: 2]
+
+...actual chunk text...
+```
+
+**Why this matters:** Vector search embeds the query and each chunk independently, then
+compares them. Without the header, a query like *"what does the Pepsico W-4 say about
+allowances?"* must match purely on the word "allowances" — the folder hierarchy is invisible.
+With the header, the embedding captures both the content *and* the organisational context,
+so queries that reference a client, project, or folder naturally match the right documents.
+
+The header is added **after** splitting (not before), so every chunk gets it — not just the
+first chunk of each page.
+
+**Sources display** in both the CLI and the Gradio UI shows the breadcrumb instead of the
+raw full file path:
+```
+1. Pepsico › VenusGeo-Consultants › W4_2024.pdf (page 2)  score: 8.43
+```
+
+**WATCH_DIRS structure** — the breadcrumb is derived from the folder path relative to the
+nearest `WATCH_DIRS` root. A file at:
+```
+C:\Users\vedan\Documents\Business\Pepsico\VenusGeo-Consultants\W4_2024.pdf
+                                  ^--- WATCH_DIR root
+```
+produces breadcrumb: `Pepsico › VenusGeo-Consultants`
+
+Files placed directly in the watch root (no sub-folder) show only the filename with no breadcrumb.
+
+**Re-ingest required** after adding this feature or after changing `WATCH_DIRS` structure.
+
+---
+
 ## 12. ChromaDB — What It Stores and Why
 
 For each chunk of text, ChromaDB stores:
 - **Embedding vector** — a list of 384 numbers encoding the chunk's meaning (~1.5 KB)
-- **Chunk text** — the raw passage (~0.5 KB)
-- **Metadata** — source filename, page number
+- **Chunk text** — the passage prefixed with `[Context: Folder › Sub | Document: file.pdf | Page: N]`
+- **Metadata** — `source` (full path), `page`, `path_context` (breadcrumb string), `folder_parts` (list)
 - **Chunk ID** — a hash so re-ingestion skips already-indexed files
 
 The chunk text is technically a duplicate of your source files, but it is required — at query
@@ -530,7 +589,7 @@ Your documents never leave your machine.
 
 ---
 
-## 14. Phase Roadmap
+## 16. Phase Roadmap
 
 | Phase | Status | What It Adds |
 |---|---|---|
@@ -539,8 +598,9 @@ Your documents never leave your machine.
 | Gradio UI | ✅ Complete | streaming answer, sources table, diagnostic panels |
 | Phase 3 — Observability | ✅ Complete | SQLite trace log (`obs_traces.db`), `--traces` CLI flag |
 | Phase 4 — Guardrails | ✅ Complete | PII redaction (presidio), topic relevance check, confidence threshold |
+| Path Context Enrichment | ✅ Complete | folder breadcrumb in every chunk embedding + sources display |
 
-**All four phases complete.** 138 tests green.
+**All phases complete.** 156 tests green.
 
 ---
 
