@@ -52,6 +52,89 @@ _LOADERS = {".pdf": PyPDFLoader, ".txt": TextLoader, ".docx": Docx2txtLoader}
 
 
 # =============================================================================
+# PATH CONTEXT HELPERS
+# =============================================================================
+
+def _build_path_context(source_path: str, watch_dirs: list) -> dict:
+    """
+    Parse source_path relative to the nearest WATCH_DIR root.
+
+    Returns a dict:
+      folder_parts : list of folder names between the watch_dir and the file
+      filename     : just the filename with extension
+      breadcrumb   : "Folder1 › Folder2" string (empty if file is at the root)
+    """
+    from pathlib import Path
+    p = Path(source_path)
+
+    best_root = None
+    best_rel  = None
+    for wd in watch_dirs:
+        wd_path = Path(wd)
+        try:
+            rel = p.relative_to(wd_path)
+            # Prefer the most specific (longest) matching watch_dir
+            if best_root is None or len(str(wd_path)) > len(str(best_root)):
+                best_root = wd_path
+                best_rel  = rel
+        except ValueError:
+            continue
+
+    if best_rel is None:
+        return {"folder_parts": [], "filename": p.name, "breadcrumb": ""}
+
+    parts        = list(best_rel.parts)
+    filename     = parts[-1]
+    folder_parts = parts[:-1]
+    breadcrumb   = " › ".join(folder_parts)
+    return {"folder_parts": folder_parts, "filename": filename, "breadcrumb": breadcrumb}
+
+
+def enrich_documents(docs: list, watch_dirs: list) -> list:
+    """
+    Enrich each document with path-derived context before chunking.
+
+    Two changes per document:
+      A) Metadata — adds:
+           path_context  : breadcrumb string e.g. "Pepsico › VenusGeo-Consultants"
+           folder_parts  : list e.g. ["Pepsico", "VenusGeo-Consultants"]
+      B) Content prefix — prepends a plain-text header to page_content:
+           [Context: Pepsico › VenusGeo-Consultants | Document: W4_2024.pdf | Page: 2]
+
+    The prefix is embedded alongside the text so similarity search picks up
+    organisational context (e.g. "Pepsico" matches a query about Pepsico docs).
+
+    Returns a new list — original Document objects are not mutated.
+    """
+    from pathlib import Path
+    from langchain_core.documents import Document as LCDoc
+
+    enriched = []
+    for doc in docs:
+        ctx = _build_path_context(doc.metadata.get("source", ""), watch_dirs)
+
+        # Build the prefix line
+        prefix_parts = []
+        if ctx["breadcrumb"]:
+            prefix_parts.append(f"Context: {ctx['breadcrumb']}")
+        prefix_parts.append(f"Document: {ctx['filename']}")
+        raw_page = doc.metadata.get("page", "")
+        if raw_page != "":
+            prefix_parts.append(f"Page: {int(raw_page) + 1}")
+        prefix = "[" + " | ".join(prefix_parts) + "]\n\n"
+
+        new_meta = dict(doc.metadata)
+        new_meta["path_context"] = ctx["breadcrumb"]
+        new_meta["folder_parts"] = ctx["folder_parts"]
+
+        enriched.append(LCDoc(
+            page_content=prefix + doc.page_content,
+            metadata=new_meta,
+        ))
+    return enriched
+
+
+# =============================================================================
 # HELPER FUNCTIONS
 # =============================================================================
 
@@ -358,6 +441,16 @@ def ingest() -> None:
         print("[1b/4] Scrubbing PII from document text ...")
         all_docs = scrub_documents(all_docs)
         print(f"      {len(all_docs)} docs scanned for PII\n")
+
+    # -------------------------------------------------------------------------
+    # STEP 1c: Enrich documents with path-derived context
+    # Prepends [Context: Folder › Sub | Document: file.pdf | Page: N] to each
+    # chunk so the embedding captures organisational hierarchy, not just content.
+    # -------------------------------------------------------------------------
+
+    print("[1c/4] Enriching documents with path context ...")
+    all_docs = enrich_documents(all_docs, WATCH_DIRS)
+    print(f"      {len(all_docs)} docs enriched\n")
 
     # -------------------------------------------------------------------------
     # STEP 2: Split documents into chunks

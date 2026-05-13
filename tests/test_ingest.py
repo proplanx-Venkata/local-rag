@@ -350,6 +350,139 @@ class TestChunkId:
 
 
 # ---------------------------------------------------------------------------
+# Path context parsing  (_build_path_context)
+# ---------------------------------------------------------------------------
+
+class TestBuildPathContext:
+
+    def test_nested_path_returns_breadcrumb(self, tmp_path):
+        from ingest import _build_path_context
+        source = str(tmp_path / "Client" / "Vendor" / "doc.pdf")
+        ctx = _build_path_context(source, [str(tmp_path)])
+        assert ctx["breadcrumb"] == "Client › Vendor"
+        assert ctx["filename"] == "doc.pdf"
+        assert ctx["folder_parts"] == ["Client", "Vendor"]
+
+    def test_single_subfolder_depth(self, tmp_path):
+        from ingest import _build_path_context
+        source = str(tmp_path / "Pepsico" / "W4.pdf")
+        ctx = _build_path_context(source, [str(tmp_path)])
+        assert ctx["breadcrumb"] == "Pepsico"
+        assert ctx["folder_parts"] == ["Pepsico"]
+
+    def test_file_at_watch_root_has_empty_breadcrumb(self, tmp_path):
+        from ingest import _build_path_context
+        source = str(tmp_path / "doc.pdf")
+        ctx = _build_path_context(source, [str(tmp_path)])
+        assert ctx["breadcrumb"] == ""
+        assert ctx["filename"] == "doc.pdf"
+        assert ctx["folder_parts"] == []
+
+    def test_no_matching_watch_dir_falls_back_to_filename(self, tmp_path):
+        from ingest import _build_path_context
+        source = str(tmp_path / "some_folder" / "doc.pdf")
+        ctx = _build_path_context(source, [str(tmp_path / "other_dir")])
+        assert ctx["filename"] == "doc.pdf"
+        assert ctx["folder_parts"] == []
+        assert ctx["breadcrumb"] == ""
+
+
+# ---------------------------------------------------------------------------
+# Document enrichment  (enrich_documents)
+# ---------------------------------------------------------------------------
+
+class TestEnrichDocuments:
+
+    def test_enrich_adds_path_context_metadata(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="some text",
+            metadata={"source": str(tmp_path / "Client" / "doc.pdf"), "page": 0},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert "path_context" in result[0].metadata
+        assert result[0].metadata["path_context"] == "Client"
+
+    def test_enrich_adds_folder_parts_metadata(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="text",
+            metadata={"source": str(tmp_path / "A" / "B" / "doc.pdf"), "page": 0},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert result[0].metadata["folder_parts"] == ["A", "B"]
+
+    def test_enrich_prefix_contains_breadcrumb(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="original content",
+            metadata={"source": str(tmp_path / "Client" / "doc.pdf"), "page": 0},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert "Context: Client" in result[0].page_content
+
+    def test_enrich_prefix_contains_filename(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="content",
+            metadata={"source": str(tmp_path / "report.pdf"), "page": 0},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert "report.pdf" in result[0].page_content
+
+    def test_enrich_prefix_contains_human_page_number(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="content",
+            metadata={"source": str(tmp_path / "doc.pdf"), "page": 2},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert "Page: 3" in result[0].page_content   # 0-indexed → human +1
+
+    def test_enrich_preserves_existing_metadata(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="content",
+            metadata={"source": str(tmp_path / "doc.pdf"), "page": 0, "custom": "value"},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert result[0].metadata["source"] == doc.metadata["source"]
+        assert result[0].metadata["page"] == 0
+        assert result[0].metadata["custom"] == "value"
+
+    def test_enrich_original_content_in_enriched_text(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="original content here",
+            metadata={"source": str(tmp_path / "doc.pdf")},
+        )
+        result = enrich_documents([doc], [str(tmp_path)])
+        assert "original content here" in result[0].page_content
+
+    def test_enrich_does_not_mutate_original_document(self, tmp_path):
+        from ingest import enrich_documents
+        from langchain_core.documents import Document
+        doc = Document(
+            page_content="original",
+            metadata={"source": str(tmp_path / "doc.pdf"), "page": 0},
+        )
+        enrich_documents([doc], [str(tmp_path)])
+        assert doc.page_content == "original"
+        assert "path_context" not in doc.metadata
+
+    def test_enrich_empty_list_returns_empty(self):
+        from ingest import enrich_documents
+        assert enrich_documents([], []) == []
+
+
+# ---------------------------------------------------------------------------
 # Conversation history in prompts
 # ---------------------------------------------------------------------------
 
