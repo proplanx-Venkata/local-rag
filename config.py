@@ -133,21 +133,22 @@ LLM_CONFIG = {
 
 RETRIEVAL_CONFIG = {
     # chunk_size: when we ingest a document, we break it into pieces this many
-    # characters long.  500 chars ≈ ~80 words, roughly one paragraph.
-    # Smaller chunks = more precise retrieval but less surrounding context.
-    # Larger chunks = more context but the model may miss the specific answer.
-    "chunk_size": 500,
+    # characters long.  1000 chars ≈ ~170 words, roughly 2-3 paragraphs.
+    # At 500 chars the LLM only received ~300 tokens of context despite a 3,300-token
+    # budget — each chunk was too small to hold a complete fact or table row.
+    # 1000 chars gives each chunk enough surrounding context to be self-contained.
+    "chunk_size": 1000,
 
     # chunk_overlap: adjacent chunks share this many characters at their boundary.
-    # This prevents an answer from being split across two chunks and missed.
-    # e.g. if a sentence starts at character 490 of one chunk, it also appears
-    # at the start of the next chunk (overlap = 50 chars).
-    "chunk_overlap": 50,
+    # Raised from 50→150 to match the larger chunk size — prevents a key sentence
+    # that falls near a boundary from being split out of both chunks.
+    "chunk_overlap": 150,
 
     # top_k: how many chunks to retrieve from ChromaDB for each question.
-    # Raised to 10 so the reranker has a wider candidate pool to score and trim.
-    # The reranker then keeps only RERANKER_CONFIG["top_n"] (default 3) for the LLM.
-    "top_k": 10,
+    # Raised to 15 to give the reranker a wider candidate pool now that individual
+    # chunks are larger (fewer total chunks in the index after re-ingest).
+    # The reranker then keeps only RERANKER_CONFIG["top_n"] for the LLM.
+    "top_k": 15,
 }
 
 
@@ -203,8 +204,9 @@ RERANKER_CONFIG = {
     "model":   "cross-encoder/ms-marco-MiniLM-L-6-v2",
 
     # How many chunks to pass to the LLM after reranking.
-    # 3 is enough context without bloating the prompt / n_ctx budget.
-    "top_n":   3,
+    # Raised from 3→5: 5 × 1000-char chunks ≈ 1,250 tokens — still well within
+    # the 3,300-token context headroom and a 4× increase over the old 300-token budget.
+    "top_n":   5,
 
     # Set False to bypass reranking entirely (falls back to raw vector search order).
     # Useful for A/B quality comparison.
@@ -229,7 +231,7 @@ WATCH_DIRS = [
     # so backslashes are treated literally.
     # r"D:\My Documents\Reports",    ← example, commented out
 #    r"C:\Users\vedan\Documents\eBooks",
-    r"C:\Users\vedan\Documents\Business",
+    r"C:\Users\vedan\Documents\Business\BAL",
 ]
 
 
