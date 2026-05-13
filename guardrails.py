@@ -41,9 +41,15 @@ def _redact_pii(text: str) -> str:
 
     Creates fresh engine instances each call (no caching) so that the module
     is fully mockable in tests without shared state between test cases.
-    Uses en_core_web_sm for CPU efficiency on resource-constrained hardware.
+    Explicitly configured to use en_core_web_sm (not en_core_web_lg) for
+    CPU efficiency on resource-constrained hardware.
     """
-    analyzer  = AnalyzerEngine()
+    from presidio_analyzer.nlp_engine import NlpEngineProvider
+    provider = NlpEngineProvider(nlp_configuration={
+        "nlp_engine_name": "spacy",
+        "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}],
+    })
+    analyzer  = AnalyzerEngine(nlp_engine=provider.create_engine())
     anonymizer = AnonymizerEngine()
 
     entities = analyzer.analyze(text=text, language="en")

@@ -173,8 +173,8 @@ TESTS_DIR = "./tests"
 # Two passages about the same topic will have similar vectors — that's how
 # ChromaDB finds relevant chunks when you ask a question.
 # Another good option is "bge-small-en-v1.5", which is slightly larger and more accurate but slower.
-EMBED_MODEL = "all-MiniLM-L6-v2"
-# EMBED_MODEL = "bge-small-en-v1.5" --- IGNORE ---
+# EMBED_MODEL = "all-MiniLM-L6-v2"
+EMBED_MODEL = "bge-small-en-v1.5" 
 
 # Path to the ingest log file.  Written (and overwritten) every time you run
 # ingest.py so you can see exactly which files were indexed, skipped, or failed.
@@ -322,9 +322,12 @@ GUARDRAILS_CONFIG = {
 
     # Ingest-time PII scrubbing: redact PII from document page_content before
     # chunking and embedding, so PII never enters the vector store.
-    # Requires a full re-ingest (delete chroma_db/ then run ingest.py) to
-    # apply to documents already indexed.
-    "scrub_pii_at_ingest":  True,
+    # WARNING: leave False for published books / eBooks — presidio will flag
+    # names, addresses, and biographical details as PII and corrupt the content.
+    # Set True only when indexing documents that genuinely contain sensitive PII:
+    # personal tax returns, HR records, medical notes, etc.
+    # Requires a full re-ingest (delete chroma_db/ then run ingest.py) to apply.
+    "scrub_pii_at_ingest":  False,
 }
 
 
