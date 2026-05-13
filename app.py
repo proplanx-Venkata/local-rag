@@ -235,7 +235,19 @@ def clear_fn() -> tuple:
 # =============================================================================
 
 def build_ui() -> gr.Blocks:
-    with gr.Blocks(title="Local RAG Explorer", theme=gr.themes.Soft()) as demo:  # theme moves to launch() in Gradio 6.0
+    css = """
+    #answer-box {
+        min-height: 300px;
+        max-height: 520px;
+        overflow-y: auto;
+        border: 1px solid var(--border-color-primary, #e0e0e0);
+        border-radius: 6px;
+        padding: 12px 16px;
+        background: var(--background-fill-primary, #fff);
+    }
+    #answer-box .prose { max-width: none; }
+    """
+    with gr.Blocks(title="Local RAG Explorer", theme=gr.themes.Soft(), css=css) as demo:
 
         gr.Markdown("# Local RAG Explorer")
         gr.Markdown(
@@ -259,9 +271,10 @@ def build_ui() -> gr.Blocks:
                     ask_btn   = gr.Button("Ask",   variant="primary")
                     clear_btn = gr.Button("Clear", variant="secondary")
 
+                gr.Markdown("**Answer**")
                 answer_box = gr.Markdown(
-                    label="Answer",
                     value="",
+                    elem_id="answer-box",
                 )
                 narration_box = gr.Textbox(
                     label="What just happened",
