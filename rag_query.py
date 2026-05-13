@@ -53,9 +53,10 @@ import sys
 #   AVAILABLE_MODELS — dict mapping short keys ("nemotron", "gemma", "qwen") to .gguf paths
 #   HISTORY_TURNS  — how many prior question-answer pairs to include in each prompt
 from config import (
-    MODEL_PATH, LLM_CONFIG, RETRIEVAL_CONFIG,
+    MODEL_PATH, LLM_CONFIG, RETRIEVAL_CONFIG, RERANKER_CONFIG,
     CHROMA_DIR, EMBED_MODEL, ACTIVE_MODEL, AVAILABLE_MODELS, HISTORY_TURNS
 )
+from reranker import rerank
 
 # Chroma: the LangChain wrapper around ChromaDB.
 # It provides a Python object that makes it easy to query the vector database
@@ -68,6 +69,23 @@ from langchain_chroma import Chroma
 # The query embedding MUST use the same model as the ingest embeddings, otherwise
 # the vectors are in different "languages" and similarity search breaks completely.
 from langchain_huggingface import HuggingFaceEmbeddings
+
+
+# =============================================================================
+# SECTION 0 — RERANKING HELPER
+# =============================================================================
+
+def run_reranking(question: str, docs: list) -> tuple[list, list]:
+    """
+    Apply the cross-encoder reranker if enabled, otherwise pass docs through.
+
+    Returns:
+        (docs, scores) — docs trimmed to top_n; scores is [] when reranker is off.
+    """
+    if RERANKER_CONFIG["enabled"]:
+        ranked = rerank(question, docs, top_n=RERANKER_CONFIG["top_n"])
+        return [doc for doc, _ in ranked], [float(s) for _, s in ranked]
+    return docs, []
 
 
 # =============================================================================
@@ -454,9 +472,10 @@ def main():
             print("\nAssistant: No relevant documents found for that question.")
             continue
 
-        # Join all retrieved chunks into one big context string.
-        # "---" is a visual separator so the model can see where one chunk ends and another begins.
-        # "\n\n---\n\n" puts blank lines around the separator for readability.
+        # Rerank: narrow top_k=10 candidates down to top_n=3 using the cross-encoder.
+        docs, scores = run_reranking(question, docs)
+
+        # Join surviving chunks into one context string for the prompt.
         context = "\n\n---\n\n".join([d.page_content for d in docs])
 
         # ----------------------------------------------------------------
@@ -467,38 +486,26 @@ def main():
         # 2 or 3 files — so we deduplicate by (filename, page number).
 
         if show_sources:
-            print("\n[Retrieved sources]")
+            label = "Sources — reranked" if RERANKER_CONFIG["enabled"] and scores else "Retrieved sources"
+            print(f"\n[{label}]")
 
-            # "seen" is a Python set — a collection that automatically prevents duplicates.
-            # We add (source, page) tuples to it; if the same tuple appears twice,
-            # the second add is silently ignored.
             seen = set()
-            i = 1   # counter for the numbered list
+            display_num = 1
 
-            for doc in docs:
-                # doc.metadata is a dictionary attached to each chunk during ingest.
-                # .get("source", "unknown") means: look up key "source"; if missing, use "unknown".
+            for doc_idx, doc in enumerate(docs):
                 src  = doc.metadata.get("source", "unknown")
-                page = doc.metadata.get("page", "")        # page number (empty for .txt/.docx)
+                page = doc.metadata.get("page", "")
+                key  = (src, page)
 
-                # Build a tuple that uniquely identifies this (file, page) combination.
-                key = (src, page)
-
-                # If we've already printed this file+page combination, skip it.
                 if key in seen:
                     continue
-
-                # Mark this combination as seen so duplicates are skipped.
                 seen.add(key)
 
-                # Format the page number for display.
-                # page is a 0-based integer from pypdf; we add 1 to show human-friendly numbers.
-                # The "if page != """ check handles .txt/.docx files which have no page metadata.
-                page_str = f" (page {int(page)+1})" if page != "" else ""
+                page_str  = f" (page {int(page)+1})" if page != "" else ""
+                score_str = f"  score: {scores[doc_idx]:.2f}" if scores and doc_idx < len(scores) else ""
 
-                # Print the source with an incrementing number (1., 2., 3., ...).
-                print(f"  {i}. {src}{page_str}")
-                i += 1
+                print(f"  {display_num}. {src}{page_str}{score_str}")
+                display_num += 1
 
         # ----------------------------------------------------------------
         # STEP C — BUILD THE PROMPT

@@ -763,4 +763,8 @@ Full production-pattern local RAG running on laptop.`
 `[DATE] — Phase 1 complete. Baseline RAG built: ingest.py, rag_query.py, config.py,
 test_ingest.py. Vulkan confirmed active. Real model paths set and verified. Proceed to Phase 2.`
 
+`[2026-05-12] — Phase 2 complete. reranker.py built. cross-encoder/ms-marco-MiniLM-L-6-v2.
+top_k raised to 10, top_n=3. enabled flag works. run_reranking() helper in rag_query.py.
+Sources display shows reranker scores. 51 tests green. Proceed to Phase 3.`
+
 <!-- Claude Code: append your handoff note here after completing each phase -->

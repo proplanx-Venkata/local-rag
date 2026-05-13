@@ -145,9 +145,9 @@ RETRIEVAL_CONFIG = {
     "chunk_overlap": 50,
 
     # top_k: how many chunks to retrieve from ChromaDB for each question.
-    # The 6 most relevant chunks are assembled into the "context" the model reads.
-    # Higher = more context but slower and uses more of the n_ctx token budget.
-    "top_k": 6,
+    # Raised to 10 so the reranker has a wider candidate pool to score and trim.
+    # The reranker then keeps only RERANKER_CONFIG["top_n"] (default 3) for the LLM.
+    "top_k": 10,
 }
 
 
@@ -183,6 +183,33 @@ INGEST_LOG = "./ingest.log"
 # ChromaDB rejects a single write call that contains more than 5461 documents.
 # We split our chunks into batches of this size to stay safely under that limit.
 INGEST_BATCH_SIZE = 500
+
+
+# =============================================================================
+# SECTION 6b — RERANKER SETTINGS (Phase 2)
+# =============================================================================
+#
+# Two-stage retrieval: vector search (fast, approximate) fetches top_k=10 chunks;
+# the cross-encoder reranker (slow, accurate) scores each (query, chunk) pair
+# together and keeps only the best top_n for the LLM prompt.
+#
+# Disabling the reranker (enabled=False) reverts to pure vector search — useful
+# for A/B comparison to feel how much reranking improves answer quality.
+
+RERANKER_CONFIG = {
+    # The cross-encoder model downloaded from HuggingFace (~90 MB, CPU-fast).
+    # Cross-encoders read query + chunk together, producing a precise relevance score.
+    # All-MiniLM-L6-v2 is a good speed/accuracy balance for local use.
+    "model":   "cross-encoder/ms-marco-MiniLM-L-6-v2",
+
+    # How many chunks to pass to the LLM after reranking.
+    # 3 is enough context without bloating the prompt / n_ctx budget.
+    "top_n":   3,
+
+    # Set False to bypass reranking entirely (falls back to raw vector search order).
+    # Useful for A/B quality comparison.
+    "enabled": True,
+}
 
 
 # =============================================================================
