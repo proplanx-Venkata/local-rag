@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 from presidio_analyzer import AnalyzerEngine
 from presidio_anonymizer import AnonymizerEngine
+from langchain_core.documents import Document
 
 from config import GUARDRAILS_CONFIG
 
@@ -55,6 +56,32 @@ def _redact_pii(text: str) -> str:
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+def scrub_documents(docs: list) -> list:
+    """
+    Redact PII from every document's page_content at ingest time.
+
+    Called by ingest.py after loading docs but before chunking, so PII never
+    enters the vector store or the embedding index.
+
+    Returns a new list — original Document objects are not mutated.
+    No-ops (returns docs unchanged) when scrub_pii_at_ingest is False.
+    """
+    if not GUARDRAILS_CONFIG.get("scrub_pii_at_ingest", False):
+        return docs
+
+    scrubbed = []
+    for doc in docs:
+        redacted = _redact_pii(doc.page_content)
+        if redacted != doc.page_content:
+            logger.warning(
+                "PII redacted from document: %s",
+                doc.metadata.get("source", "unknown"),
+            )
+            doc = Document(page_content=redacted, metadata=doc.metadata)
+        scrubbed.append(doc)
+    return scrubbed
+
 
 def check_input(
     query:       str,

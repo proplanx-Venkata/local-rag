@@ -311,13 +311,20 @@ GUARDRAILS_CONFIG = {
 
     # Minimum relevance score to allow a query through.
     # 0.0 = everything passes; 1.0 = only exact matches pass.
-    # 0.25 is a reasonable cutoff for "completely unrelated topic".
-    "topic_threshold":      0.25,
+    # 0.40 blocks clearly off-topic questions while allowing on-topic queries through.
+    # Raise further (toward 0.50) if off-topic questions still slip through.
+    "topic_threshold":      0.40,
 
     # Layer 3: warn when the LLM's source material is weak.
     # Reranker scores above this threshold are considered well-grounded.
     # Below it, the answer may not be anchored in your documents.
     "confidence_threshold": 0.50,
+
+    # Ingest-time PII scrubbing: redact PII from document page_content before
+    # chunking and embedding, so PII never enters the vector store.
+    # Requires a full re-ingest (delete chroma_db/ then run ingest.py) to
+    # apply to documents already indexed.
+    "scrub_pii_at_ingest":  True,
 }
 
 

@@ -292,3 +292,97 @@ class TestGuardrailsDisabled:
             check_input("a question", _mock_embeddings(), mock_vs)
 
         mock_ae.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# scrub_documents — ingest-time PII redaction
+# ---------------------------------------------------------------------------
+
+_SCRUB_ENABLED_CFG  = {**_ENABLED_CFG, "scrub_pii_at_ingest": True}
+_SCRUB_DISABLED_CFG = {**_ENABLED_CFG, "scrub_pii_at_ingest": False}
+
+
+class TestScrubDocuments:
+
+    def test_clean_doc_is_returned_unchanged(self):
+        """Document with no PII must come back with identical page_content."""
+        from guardrails import scrub_documents
+        mock_ae, mock_ano = _mock_presidio(pii_entities=[])   # no PII detected
+
+        with patch("guardrails.AnalyzerEngine",  mock_ae), \
+             patch("guardrails.AnonymizerEngine", mock_ano), \
+             patch("guardrails.GUARDRAILS_CONFIG", _SCRUB_ENABLED_CFG):
+            docs = [Document(page_content="This is a clean document.", metadata={})]
+            result = scrub_documents(docs)
+
+        assert result[0].page_content == "This is a clean document."
+
+    def test_pii_in_doc_is_redacted(self):
+        """page_content containing PII must be replaced by the anonymised text."""
+        from guardrails import scrub_documents
+        mock_entity = MagicMock()
+        mock_ae, mock_ano = _mock_presidio(
+            pii_entities=[mock_entity],
+            anonymized_text="SSN is <US_SSN>",
+        )
+
+        with patch("guardrails.AnalyzerEngine",  mock_ae), \
+             patch("guardrails.AnonymizerEngine", mock_ano), \
+             patch("guardrails.GUARDRAILS_CONFIG", _SCRUB_ENABLED_CFG):
+            docs = [Document(page_content="SSN is 123-45-6789", metadata={"source": "test.pdf"})]
+            result = scrub_documents(docs)
+
+        assert result[0].page_content == "SSN is <US_SSN>"
+
+    def test_metadata_preserved_after_redaction(self):
+        """Metadata must be unchanged even when page_content is redacted."""
+        from guardrails import scrub_documents
+        mock_entity = MagicMock()
+        mock_ae, mock_ano = _mock_presidio(
+            pii_entities=[mock_entity],
+            anonymized_text="redacted",
+        )
+        original_meta = {"source": "report.pdf", "page": 3}
+
+        with patch("guardrails.AnalyzerEngine",  mock_ae), \
+             patch("guardrails.AnonymizerEngine", mock_ano), \
+             patch("guardrails.GUARDRAILS_CONFIG", _SCRUB_ENABLED_CFG):
+            docs = [Document(page_content="SSN: 123-45-6789", metadata=original_meta)]
+            result = scrub_documents(docs)
+
+        assert result[0].metadata == original_meta
+
+    def test_disabled_flag_returns_docs_unmodified(self):
+        """When scrub_pii_at_ingest=False, presidio must not be called."""
+        from guardrails import scrub_documents
+        mock_ae, mock_ano = _mock_presidio()
+
+        with patch("guardrails.AnalyzerEngine",  mock_ae), \
+             patch("guardrails.AnonymizerEngine", mock_ano), \
+             patch("guardrails.GUARDRAILS_CONFIG", _SCRUB_DISABLED_CFG):
+            docs = [Document(page_content="SSN is 123-45-6789", metadata={})]
+            result = scrub_documents(docs)
+
+        assert result[0].page_content == "SSN is 123-45-6789"
+        mock_ae.assert_not_called()
+
+    def test_multiple_docs_all_scrubbed(self):
+        """Every document in the list must be processed."""
+        from guardrails import scrub_documents
+        mock_entity = MagicMock()
+        mock_ae, mock_ano = _mock_presidio(
+            pii_entities=[mock_entity],
+            anonymized_text="<REDACTED>",
+        )
+
+        with patch("guardrails.AnalyzerEngine",  mock_ae), \
+             patch("guardrails.AnonymizerEngine", mock_ano), \
+             patch("guardrails.GUARDRAILS_CONFIG", _SCRUB_ENABLED_CFG):
+            docs = [
+                Document(page_content="email: a@b.com", metadata={}),
+                Document(page_content="phone: 555-1234", metadata={}),
+            ]
+            result = scrub_documents(docs)
+
+        assert len(result) == 2
+        assert all(d.page_content == "<REDACTED>" for d in result)

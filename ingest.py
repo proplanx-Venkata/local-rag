@@ -24,7 +24,9 @@ from config import (
     RETRIEVAL_CONFIG,   # chunk_size, chunk_overlap settings
     INGEST_LOG,         # path to write the log file
     INGEST_BATCH_SIZE,  # how many chunks to write to ChromaDB per call
+    GUARDRAILS_CONFIG,  # for scrub_pii_at_ingest flag
 )
+from guardrails import scrub_documents
 
 # RecursiveCharacterTextSplitter: splits long text into overlapping chunks.
 # "Recursive" means it tries to split on paragraphs first, then sentences,
@@ -347,6 +349,15 @@ def ingest() -> None:
         ]
         write_ingest_log(INGEST_LOG, WATCH_DIRS, failed_stats, 0, 0, 0)
         return  # exit the function early — nothing more to do
+
+    # -------------------------------------------------------------------------
+    # STEP 1b: Redact PII from document text before it enters the vector store
+    # -------------------------------------------------------------------------
+
+    if GUARDRAILS_CONFIG.get("scrub_pii_at_ingest"):
+        print("[1b/4] Scrubbing PII from document text ...")
+        all_docs = scrub_documents(all_docs)
+        print(f"      {len(all_docs)} docs scanned for PII\n")
 
     # -------------------------------------------------------------------------
     # STEP 2: Split documents into chunks
