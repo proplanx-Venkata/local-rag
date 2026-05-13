@@ -13,9 +13,10 @@
 import argparse
 import sys
 
-from config import AVAILABLE_MODELS, ACTIVE_MODEL, RERANKER_CONFIG, LLM_CONFIG, EMBED_MODEL, OBSERVABILITY_CONFIG
+from config import AVAILABLE_MODELS, ACTIVE_MODEL, RERANKER_CONFIG, LLM_CONFIG, EMBED_MODEL, OBSERVABILITY_CONFIG, GUARDRAILS_CONFIG
 from pipeline import load_models, query_pipeline
 from observability import init_db, get_traces
+from guardrails import check_input, check_output
 
 
 def _print_traces(limit: int) -> None:
@@ -132,6 +133,18 @@ def main() -> None:
             print(f"  Source display: {'ON' if show_sources else 'OFF'}")
             continue
 
+        # ------------------------------------------------------------------
+        # Input guardrail — runs before retrieval
+        # ------------------------------------------------------------------
+        guard_in = check_input(question, models["embeddings"], models["vectorstore"])
+        if not guard_in.allowed:
+            print(f"\n[Guardrail] Blocked: {guard_in.reason}")
+            print("-" * 60)
+            continue   # skip pipeline + logging for blocked queries
+        if guard_in.redacted_query != question:
+            print("[Guardrail] PII detected and redacted from query")
+            question = guard_in.redacted_query
+
         # Run the shared pipeline
         result = query_pipeline(
             question,
@@ -156,7 +169,6 @@ def main() -> None:
                 seen.add(key)
                 page_str  = f" (page {int(page)+1})" if page != "" else ""
                 score_str = f"  score: {score:.2f}" if score is not None else ""
-                # Only show the kept sources in CLI (top_n)
                 if display_num > RERANKER_CONFIG["top_n"]:
                     break
                 print(f"  {display_num}. {src}{page_str}{score_str}")
@@ -164,6 +176,14 @@ def main() -> None:
 
         # Print answer
         print(f"\nAssistant: {result['answer']}")
+
+        # ------------------------------------------------------------------
+        # Output guardrail — confidence check after generation
+        # ------------------------------------------------------------------
+        top_score = result["all_scored"][0][1] if result["all_scored"] else None
+        guard_out = check_output(result["answer"], top_score)
+        if guard_out.reason == "low-confidence":
+            print("⚠  Low confidence — answer may not be grounded in your documents.")
 
         # Save to history for multi-turn context
         history.append((question, result["answer"]))

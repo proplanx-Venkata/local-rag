@@ -278,6 +278,49 @@ STOP_TOKENS = {
 #
 # This is the same pattern as LangSmith / Arize in production — just offline.
 
+# =============================================================================
+# SECTION 11 — GUARDRAILS SETTINGS (Phase 4)
+# =============================================================================
+#
+# Three lightweight safety layers that run on every query:
+#
+#   Layer 1 (input)  — PII detection: redact SSNs, emails, phone numbers, etc.
+#                      from the query before it reaches retrieval or the LLM.
+#                      Uses Microsoft Presidio (local, no cloud).
+#
+#   Layer 2 (input)  — Topic relevance: embed the query and compare it to your
+#                      indexed documents. If similarity is too low, the question
+#                      is off-topic and there's nothing useful to retrieve.
+#
+#   Layer 3 (output) — Confidence threshold: if the reranker's top score is low,
+#                      the LLM may be hallucinating. Warn the user instead of
+#                      silently returning a low-confidence answer.
+
+GUARDRAILS_CONFIG = {
+    # Master switch — set False to bypass all three layers.
+    "enabled":              True,
+
+    # Layer 1: redact PII from queries (emails, SSNs, phone numbers, etc.)
+    # Redaction replaces PII with type tags like <EMAIL_ADDRESS>.
+    # Does NOT block the query — the redacted version is passed through.
+    "pii_detection":        True,
+
+    # Layer 2: block queries whose topic is too far from indexed content.
+    # Uses cosine similarity between the query embedding and the nearest document.
+    "topic_relevance":      True,
+
+    # Minimum relevance score to allow a query through.
+    # 0.0 = everything passes; 1.0 = only exact matches pass.
+    # 0.25 is a reasonable cutoff for "completely unrelated topic".
+    "topic_threshold":      0.25,
+
+    # Layer 3: warn when the LLM's source material is weak.
+    # Reranker scores above this threshold are considered well-grounded.
+    # Below it, the answer may not be anchored in your documents.
+    "confidence_threshold": 0.50,
+}
+
+
 OBSERVABILITY_CONFIG = {
     # Set False to disable all logging (no writes to obs_traces.db).
     "enabled":    True,
