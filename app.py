@@ -83,16 +83,19 @@ def _build_narration(result: dict, vector_count: int, reranker_enabled: bool) ->
 
 
 def _build_sources_data(result: dict) -> list[list]:
-    """Build rows for the Sources dataframe: [#, File, Page, Score, Kept?]"""
+    """Build rows for the Sources dataframe: [#, Source, Page, Score, Kept?]"""
     kept_ids = {id(doc) for doc, _ in result["sources"]}
     rows = []
     for i, (doc, score) in enumerate(result["all_scored"], 1):
-        src      = doc.metadata.get("source", "unknown")
-        raw_page = doc.metadata.get("page", "")
-        page_str = str(int(raw_page) + 1) if raw_page != "" else "—"
-        score_str = f"{score:.2f}" if score is not None else "N/A (reranker off)"
-        kept      = "YES" if id(doc) in kept_ids else "dropped"
-        rows.append([i, src, page_str, score_str, kept])
+        src        = doc.metadata.get("source", "unknown")
+        breadcrumb = doc.metadata.get("path_context", "")
+        filename   = src.replace("\\", "/").split("/")[-1]
+        label      = f"{breadcrumb} › {filename}" if breadcrumb else filename
+        raw_page   = doc.metadata.get("page", "")
+        page_str   = str(int(raw_page) + 1) if raw_page != "" else "—"
+        score_str  = f"{score:.2f}" if score is not None else "N/A (reranker off)"
+        kept       = "YES" if id(doc) in kept_ids else "dropped"
+        rows.append([i, label, page_str, score_str, kept])
     return rows
 
 
@@ -279,7 +282,7 @@ def build_ui() -> gr.Blocks:
         # ------------------------------------------------------------------
         with gr.Accordion("Sources", open=True):
             sources_df = gr.Dataframe(
-                headers=["#", "File", "Page", "Score", "Kept?"],
+                headers=["#", "Source", "Page", "Score", "Kept?"],
                 datatype=["number", "str", "str", "str", "str"],
                 interactive=False,
                 wrap=True,

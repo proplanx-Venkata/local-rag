@@ -161,17 +161,20 @@ def main() -> None:
             seen: set = set()
             display_num = 1
             for doc, score in result["all_scored"]:
-                src  = doc.metadata.get("source", "unknown")
-                page = doc.metadata.get("page", "")
-                key  = (src, page)
+                src       = doc.metadata.get("source", "unknown")
+                page      = doc.metadata.get("page", "")
+                breadcrumb = doc.metadata.get("path_context", "")
+                filename  = src.replace("\\", "/").split("/")[-1]
+                key       = (src, page)
                 if key in seen:
                     continue
                 seen.add(key)
+                label     = f"{breadcrumb} › {filename}" if breadcrumb else filename
                 page_str  = f" (page {int(page)+1})" if page != "" else ""
                 score_str = f"  score: {score:.2f}" if score is not None else ""
                 if display_num > RERANKER_CONFIG["top_n"]:
                     break
-                print(f"  {display_num}. {src}{page_str}{score_str}")
+                print(f"  {display_num}. {label}{page_str}{score_str}")
                 display_num += 1
 
         # Print answer
