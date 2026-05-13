@@ -35,7 +35,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 # Document loaders — each one knows how to open a specific file format
 # and return a list of LangChain Document objects (text + metadata).
-from langchain_community.document_loaders import PyPDFLoader, TextLoader, Docx2txtLoader
+from langchain_community.document_loaders import PyMuPDFLoader, TextLoader
 
 # Chroma: the Python interface to our ChromaDB vector database
 from langchain_chroma import Chroma
@@ -45,10 +45,102 @@ from langchain_chroma import Chroma
 from langchain_huggingface import HuggingFaceEmbeddings
 
 
+# =============================================================================
+# CUSTOM DOCX LOADER  (replaces Docx2txtLoader)
+# =============================================================================
+
+class PythonDocxLoader:
+    """
+    DOCX loader using python-docx.
+
+    Extracts content that Docx2txtLoader silently drops:
+      - Tables with preserved row/column structure (pipe-separated)
+      - Floating text boxes (w:txbxContent)
+      - Footnotes (via footnotes.xml relationship)
+      - Section headers and footers
+
+    Returns a single LangChain Document per file.
+    """
+
+    def __init__(self, file_path: str) -> None:
+        self.file_path = file_path
+
+    def load(self) -> list:
+        import docx
+        from lxml import etree
+        from langchain_core.documents import Document as LCDoc
+
+        doc  = docx.Document(self.file_path)
+        W    = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        ns   = {"w": W}
+        parts: list[str] = []
+
+        # --- Headers (per section) ---
+        for section in doc.sections:
+            for para in section.header.paragraphs:
+                t = para.text.strip()
+                if t:
+                    parts.append(f"[Header] {t}")
+
+        # --- Body paragraphs ---
+        for para in doc.paragraphs:
+            t = para.text.strip()
+            if t:
+                parts.append(t)
+
+        # --- Tables: pipe-separated columns, merged cells deduplicated ---
+        for table in doc.tables:
+            for row in table.rows:
+                seen_tc: set = set()
+                cells: list[str] = []
+                for cell in row.cells:
+                    if cell._tc not in seen_tc:
+                        seen_tc.add(cell._tc)
+                        cells.append(cell.text.strip())
+                row_text = " | ".join(cells)
+                if row_text.strip(" |"):
+                    parts.append(row_text)
+
+        # --- Floating text boxes (w:txbxContent anywhere in body XML) ---
+        for txbx in doc.element.findall(".//w:txbxContent", ns):
+            texts = [t.text for t in txbx.findall(".//w:t", ns) if t.text]
+            combined = " ".join(texts).strip()
+            if combined:
+                parts.append(f"[Text Box] {combined}")
+
+        # --- Footnotes (footnotes.xml part, if present) ---
+        try:
+            for rel in doc.part.rels.values():
+                if "footnote" in rel.reltype.lower():
+                    root = etree.fromstring(rel.target_part.blob)
+                    for fn in root.findall(f"{{{W}}}footnote"):
+                        fn_id = fn.get(f"{{{W}}}id", "")
+                        if fn_id in ("-1", "0"):
+                            continue  # separator / continuation marks
+                        texts = [t.text for t in fn.findall(f".//{{{W}}}t") if t.text]
+                        combined = "".join(texts).strip()
+                        if combined:
+                            parts.append(f"[Footnote] {combined}")
+                    break
+        except Exception:
+            pass
+
+        # --- Footers (per section) ---
+        for section in doc.sections:
+            for para in section.footer.paragraphs:
+                t = para.text.strip()
+                if t:
+                    parts.append(f"[Footer] {t}")
+
+        return [LCDoc(
+            page_content="\n\n".join(parts),
+            metadata={"source": self.file_path},
+        )]
+
+
 # A dictionary mapping each supported file extension to its loader class.
 # When we find a file, we look up its extension here to know how to open it.
-# e.g.  _LOADERS[".pdf"]  →  PyPDFLoader
-_LOADERS = {".pdf": PyPDFLoader, ".txt": TextLoader, ".docx": Docx2txtLoader}
+_LOADERS = {".pdf": PyMuPDFLoader, ".txt": TextLoader, ".docx": PythonDocxLoader}
 
 
 # =============================================================================

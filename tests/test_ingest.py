@@ -483,6 +483,189 @@ class TestEnrichDocuments:
 
 
 # ---------------------------------------------------------------------------
+# Loader swap — verify _LOADERS uses upgraded classes
+# ---------------------------------------------------------------------------
+
+class TestLoaderSwap:
+
+    def test_pdf_loader_is_pymupdf(self):
+        from ingest import _LOADERS
+        from langchain_community.document_loaders import PyMuPDFLoader
+        assert _LOADERS[".pdf"] is PyMuPDFLoader, (
+            "PDF loader must be PyMuPDFLoader (better table/column support than PyPDFLoader)"
+        )
+
+    def test_docx_loader_is_python_docx_loader(self):
+        from ingest import _LOADERS, PythonDocxLoader
+        assert _LOADERS[".docx"] is PythonDocxLoader, (
+            "DOCX loader must be PythonDocxLoader (Docx2txtLoader misses text boxes & footnotes)"
+        )
+
+
+# ---------------------------------------------------------------------------
+# PythonDocxLoader — content extraction
+# ---------------------------------------------------------------------------
+
+def _make_docx(tmp_path, body_text=None, table_rows=None, header_text=None,
+               footer_text=None):
+    """Create a minimal DOCX at tmp_path/test.docx and return its path."""
+    import docx
+    doc = docx.Document()
+
+    if header_text:
+        section = doc.sections[0]
+        section.header.paragraphs[0].text = header_text
+
+    if body_text:
+        doc.add_paragraph(body_text)
+
+    if table_rows:
+        tbl = doc.add_table(rows=len(table_rows), cols=len(table_rows[0]))
+        for r_idx, row in enumerate(table_rows):
+            for c_idx, cell_text in enumerate(row):
+                tbl.rows[r_idx].cells[c_idx].text = cell_text
+
+    if footer_text:
+        section = doc.sections[0]
+        section.footer.paragraphs[0].text = footer_text
+
+    path = tmp_path / "test.docx"
+    doc.save(path)
+    return path
+
+
+def _add_text_box(doc, text: str) -> None:
+    """Append a minimal w:txbxContent element to the document body XML."""
+    from lxml import etree
+    xml = (
+        '<w:p'
+        ' xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+        ' xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"'
+        ' xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"'
+        ' xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+        '<w:r><w:drawing><wp:inline>'
+        '<a:graphic><a:graphicData'
+        ' uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+        '<wps:wsp><wps:txbx>'
+        '<w:txbxContent><w:p><w:r>'
+        f'<w:t>{text}</w:t>'
+        '</w:r></w:p></w:txbxContent>'
+        '</wps:txbx></wps:wsp>'
+        '</a:graphicData></a:graphic>'
+        '</wp:inline></w:drawing></w:r></w:p>'
+    )
+    doc.element.body.append(etree.fromstring(xml))
+
+
+class TestPythonDocxLoader:
+
+    def test_returns_single_document(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="hello world")
+        result = PythonDocxLoader(str(path)).load()
+        assert len(result) == 1
+
+    def test_source_metadata_is_file_path(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="text")
+        doc = PythonDocxLoader(str(path)).load()[0]
+        assert doc.metadata["source"] == str(path)
+
+    def test_extracts_body_text(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="body paragraph content")
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "body paragraph content" in content
+
+    def test_extracts_table_cell_text(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, table_rows=[["Alpha", "Beta"], ["Gamma", "Delta"]])
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "Alpha" in content
+        assert "Beta" in content
+        assert "Gamma" in content
+
+    def test_table_columns_separated_by_pipe(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, table_rows=[["Name", "Value"]])
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "Name | Value" in content
+
+    def test_merged_cells_not_duplicated(self, tmp_path):
+        """Merged cells in python-docx repeat the same _tc element — must appear once."""
+        import docx
+        doc = docx.Document()
+        tbl = doc.add_table(rows=1, cols=3)
+        tbl.rows[0].cells[0].text = "Merged"
+        tbl.rows[0].cells[2].text = "End"
+        # Merge cells[0] and cells[1] — cells[1] becomes the same _tc as cells[0]
+        tbl.rows[0].cells[0].merge(tbl.rows[0].cells[1])
+        path = tmp_path / "merged.docx"
+        doc.save(path)
+
+        from ingest import PythonDocxLoader
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        # "Merged" should appear exactly once despite the merge producing two cell refs
+        assert content.count("Merged") == 1
+
+    def test_extracts_section_header(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="body", header_text="DOCUMENT HEADER")
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "DOCUMENT HEADER" in content
+
+    def test_header_tagged_with_prefix(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="body", header_text="My Header")
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "[Header]" in content
+
+    def test_extracts_section_footer(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="body", footer_text="Page 1 of N")
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "Page 1 of N" in content
+
+    def test_footer_tagged_with_prefix(self, tmp_path):
+        from ingest import PythonDocxLoader
+        path = _make_docx(tmp_path, body_text="body", footer_text="My Footer")
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "[Footer]" in content
+
+    def test_extracts_text_box_content(self, tmp_path):
+        import docx
+        from ingest import PythonDocxLoader
+        doc = docx.Document()
+        doc.add_paragraph("Main body text")
+        _add_text_box(doc, "Sidebar callout text")
+        path = tmp_path / "textbox.docx"
+        doc.save(path)
+
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "Sidebar callout text" in content
+
+    def test_text_box_tagged_with_prefix(self, tmp_path):
+        import docx
+        from ingest import PythonDocxLoader
+        doc = docx.Document()
+        _add_text_box(doc, "Floating note")
+        path = tmp_path / "textbox2.docx"
+        doc.save(path)
+
+        content = PythonDocxLoader(str(path)).load()[0].page_content
+        assert "[Text Box]" in content
+
+    def test_empty_docx_returns_document(self, tmp_path):
+        import docx
+        from ingest import PythonDocxLoader
+        doc = docx.Document()
+        path = tmp_path / "empty.docx"
+        doc.save(path)
+        result = PythonDocxLoader(str(path)).load()
+        assert len(result) == 1
+
+
+# ---------------------------------------------------------------------------
 # Conversation history in prompts
 # ---------------------------------------------------------------------------
 
