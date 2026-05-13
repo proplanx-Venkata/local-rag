@@ -174,7 +174,7 @@ TESTS_DIR = "./tests"
 # ChromaDB finds relevant chunks when you ask a question.
 # Another good option is "bge-small-en-v1.5", which is slightly larger and more accurate but slower.
 # EMBED_MODEL = "all-MiniLM-L6-v2"
-EMBED_MODEL = "bge-small-en-v1.5" 
+EMBED_MODEL = "BAAI/bge-small-en-v1.5" 
 
 # Path to the ingest log file.  Written (and overwritten) every time you run
 # ingest.py so you can see exactly which files were indexed, skipped, or failed.
@@ -228,7 +228,7 @@ WATCH_DIRS = [
     # Add or remove paths here.  Use raw strings (r"...") for Windows paths
     # so backslashes are treated literally.
     # r"D:\My Documents\Reports",    ← example, commented out
-    r"C:\Users\vedan\Documents\eBooks",
+#    r"C:\Users\vedan\Documents\eBooks",
     r"C:\Users\vedan\Documents\Business",
 ]
 
