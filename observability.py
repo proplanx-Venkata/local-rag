@@ -84,10 +84,10 @@ def log_trace(
 def get_traces(limit: int = 20, real_only: bool = True) -> list[dict]:
     """Return the most recent N traces as a list of dicts, newest first.
 
-    real_only=True (default) excludes rows with latency_ms=0, which are
-    produced by the test suite and never represent actual user queries.
+    real_only=True (default) excludes rows with latency_ms < 1000ms. Mock LLMs
+    return in ~0.1ms; real LLM calls always take at least 1 second.
     """
-    where = "WHERE latency_ms > 0" if real_only else ""
+    where = "WHERE latency_ms >= 1000" if real_only else ""
     with sqlite3.connect(OBSERVABILITY_CONFIG["db_path"]) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(

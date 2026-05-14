@@ -155,7 +155,7 @@ class TestLogTrace:
             observability.init_db()
             observability.log_trace(
                 query="q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="a", model="nemotron", latency_ms=100.0,
+                prompt="p", answer="a", model="nemotron", latency_ms=15000.0,
             )
         conn = sqlite3.connect(cfg["db_path"])
         count = conn.execute("SELECT COUNT(*) FROM traces").fetchone()[0]
@@ -189,7 +189,7 @@ class TestGetTraces:
             observability.init_db()
             observability.log_trace(
                 query="q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="a", model="nemotron", latency_ms=100.0,
+                prompt="p", answer="a", model="nemotron", latency_ms=15000.0,
             )
             traces = observability.get_traces()
         assert isinstance(traces, list)
@@ -204,7 +204,7 @@ class TestGetTraces:
             for i in range(5):
                 observability.log_trace(
                     query=f"question {i}", retrieved_chunks=_make_chunks(),
-                    prompt="p", answer=f"answer {i}", model="nemotron", latency_ms=100.0,
+                    prompt="p", answer=f"answer {i}", model="nemotron", latency_ms=15000.0,
                 )
             traces = observability.get_traces(limit=3)
         assert len(traces) == 3
@@ -217,32 +217,33 @@ class TestGetTraces:
             for i in range(3):
                 observability.log_trace(
                     query=f"q{i}", retrieved_chunks=_make_chunks(),
-                    prompt="p", answer=f"a{i}", model="nemotron", latency_ms=100.0,
+                    prompt="p", answer=f"a{i}", model="nemotron", latency_ms=15000.0,
                 )
             traces = observability.get_traces(limit=3)
         # Most recent query inserted last → should appear first
         assert traces[0]["query"] == "q2"
         assert traces[-1]["query"] == "q0"
 
-    def test_get_traces_excludes_zero_latency_by_default(self, tmp_path):
-        """Default behaviour must hide test-generated rows (latency_ms=0)."""
+    def test_get_traces_excludes_sub_second_latency_by_default(self, tmp_path):
+        """Default behaviour must hide test-generated rows (latency_ms < 1000).
+        Mock LLMs return in ~0.1ms; real LLM calls always take >= 1 second."""
         import observability
         cfg = _cfg(tmp_path)
         with patch("observability.OBSERVABILITY_CONFIG", cfg):
             observability.init_db()
             observability.log_trace(
                 query="real q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="real answer", model="nemotron", latency_ms=1500.0,
+                prompt="p", answer="real answer", model="nemotron", latency_ms=15000.0,
             )
             observability.log_trace(
                 query="test q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="mocked answer", model="nemotron", latency_ms=0.0,
+                prompt="p", answer="mocked answer", model="nemotron", latency_ms=0.1,
             )
             traces = observability.get_traces()
         assert len(traces) == 1
         assert traces[0]["query"] == "real q"
 
-    def test_get_traces_all_includes_zero_latency(self, tmp_path):
+    def test_get_traces_all_includes_sub_second_rows(self, tmp_path):
         """Passing real_only=False must return every row including test rows."""
         import observability
         cfg = _cfg(tmp_path)
@@ -250,11 +251,11 @@ class TestGetTraces:
             observability.init_db()
             observability.log_trace(
                 query="real q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="real answer", model="nemotron", latency_ms=1500.0,
+                prompt="p", answer="real answer", model="nemotron", latency_ms=15000.0,
             )
             observability.log_trace(
                 query="test q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="mocked answer", model="nemotron", latency_ms=0.0,
+                prompt="p", answer="mocked answer", model="nemotron", latency_ms=0.1,
             )
             traces = observability.get_traces(real_only=False)
         assert len(traces) == 2
@@ -266,7 +267,7 @@ class TestGetTraces:
             observability.init_db()
             observability.log_trace(
                 query="q", retrieved_chunks=_make_chunks(),
-                prompt="p", answer="a", model="nemotron", latency_ms=100.0,
+                prompt="p", answer="a", model="nemotron", latency_ms=15000.0,
             )
             traces = observability.get_traces()
         expected_keys = {"id", "timestamp", "model", "query", "top_chunk",
