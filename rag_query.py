@@ -13,31 +13,71 @@
 import argparse
 import sys
 
+# Windows redirects (> file) default to cp1252 which can't encode many Unicode chars
+# found in real documents. Force UTF-8 so --traces --full always writes cleanly.
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 from config import AVAILABLE_MODELS, ACTIVE_MODEL, RERANKER_CONFIG, LLM_CONFIG, EMBED_MODEL, OBSERVABILITY_CONFIG, GUARDRAILS_CONFIG
 from pipeline import load_models, query_pipeline
-from observability import init_db, get_traces
+from observability import init_db, get_traces, get_trace_by_id
 from guardrails import check_input, check_output
 
 
-def _print_traces(limit: int) -> None:
-    """Print the most recent N traces as a formatted table, then exit."""
+def _print_traces(limit: int, full: bool = False) -> None:
+    """Print the most recent N traces. Summary table by default; full blocks with full=True."""
     init_db()
     traces = get_traces(limit=limit)
     if not traces:
         print("No traces logged yet. Ask a question first.")
         return
+
+    if full:
+        for t in traces:
+            _print_trace_block(t)
+        return
+
     print(f"\nRecent traces (last {len(traces)}):")
-    print("─" * 90)
+    print("-" * 90)
     print(f"{'ID':>4}  {'Timestamp':19}  {'Model':8}  {'Score':>6}  {'Latency':>9}  Answer")
-    print("─" * 90)
+    print("-" * 90)
     for t in traces:
         score_str   = f"{t['top_score']:.2f}" if t["top_score"] is not None else " N/A"
         latency_str = f"{t['latency_ms']:.0f}ms"
         answer_snip = (t["answer"] or "")[:45].replace("\n", " ")
         if len(t["answer"] or "") > 45:
-            answer_snip += "…"
+            answer_snip += "..."
         print(f"{t['id']:>4}  {t['timestamp']:19}  {t['model']:8}  {score_str:>6}  {latency_str:>9}  {answer_snip}")
-    print("─" * 90)
+    print("-" * 90)
+    print("  Tip: --full to see complete content  |  --trace-id N to drill into one trace")
+
+
+def _print_trace_block(t: dict) -> None:
+    """Print all fields of a single trace with no truncation."""
+    score_str   = f"{t['top_score']:.2f}" if t["top_score"] is not None else "N/A"
+    latency_str = f"{t['latency_ms']:.0f}ms" if t["latency_ms"] is not None else "N/A"
+    print("\n" + "=" * 80)
+    print(f"  Trace #{t['id']}  |  {t['timestamp']}  |  model: {t['model']}  |  latency: {latency_str}  |  score: {score_str}  |  chunks: {t['num_chunks']}")
+    print("=" * 80)
+    print(f"\n-- QUERY --\n{t['query']}")
+    print(f"\n-- ANSWER --\n{t['answer']}")
+    if t.get("top_chunk"):
+        print(f"\n-- TOP CHUNK --\n{t['top_chunk']}")
+    if t.get("prompt"):
+        print(f"\n-- PROMPT --\n{t['prompt']}")
+    else:
+        print("\n-- PROMPT -- (not stored -- log_prompt=False in config)")
+    print("=" * 80)
+
+
+def _print_trace_by_id(trace_id: int) -> None:
+    """Print a single trace in full detail by its id."""
+    init_db()
+    t = get_trace_by_id(trace_id)
+    if t is None:
+        print(f"No trace found with id={trace_id}.")
+        return
+    _print_trace_block(t)
 
 
 def main() -> None:
@@ -63,10 +103,25 @@ def main() -> None:
         default=10,
         help="Number of traces to show with --traces (default: 10).",
     )
+    parser.add_argument(
+        "--full",
+        action="store_true",
+        help="With --traces: print every field in full with no truncation.",
+    )
+    parser.add_argument(
+        "--trace-id",
+        type=int,
+        metavar="N",
+        help="Print the complete content of a single trace by its id, then exit.",
+    )
     args = parser.parse_args()
 
+    if args.trace_id is not None:
+        _print_trace_by_id(args.trace_id)
+        return
+
     if args.traces:
-        _print_traces(args.n)
+        _print_traces(args.n, full=args.full)
         return
 
     model_key = args.model or ACTIVE_MODEL

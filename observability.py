@@ -81,11 +81,26 @@ def log_trace(
     return row_id
 
 
-def get_traces(limit: int = 20) -> list[dict]:
-    """Return the most recent N traces as a list of dicts, newest first."""
+def get_traces(limit: int = 20, real_only: bool = True) -> list[dict]:
+    """Return the most recent N traces as a list of dicts, newest first.
+
+    real_only=True (default) excludes rows with latency_ms=0, which are
+    produced by the test suite and never represent actual user queries.
+    """
+    where = "WHERE latency_ms > 0" if real_only else ""
     with sqlite3.connect(OBSERVABILITY_CONFIG["db_path"]) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
-            "SELECT * FROM traces ORDER BY id DESC LIMIT ?", (limit,)
+            f"SELECT * FROM traces {where} ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
     return [dict(row) for row in rows]
+
+
+def get_trace_by_id(trace_id: int) -> dict | None:
+    """Return a single trace by its id, or None if not found."""
+    with sqlite3.connect(OBSERVABILITY_CONFIG["db_path"]) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM traces WHERE id = ?", (trace_id,)
+        ).fetchone()
+    return dict(row) if row else None

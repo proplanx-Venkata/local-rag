@@ -65,7 +65,8 @@ def _run_pipeline(question="What is RAG?", docs=None, llm_text="mocked answer",
 
     with patch("pipeline.rerank", return_value=scored) as mock_rerank, \
          patch("pipeline.RERANKER_CONFIG", reranker_cfg), \
-         patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
+         patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg), \
+         patch("observability.OBSERVABILITY_CONFIG", obs_cfg):
         result = query_pipeline(
             question, mock_retriever, mock_llm,
             "nemotron", history or []
@@ -182,7 +183,8 @@ class TestQueryPipelineEdgeCases:
         obs_cfg = {"enabled": False, "db_path": ":memory:", "log_prompt": False}
 
         with patch("pipeline.rerank") as mock_rerank, \
-             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg), \
+             patch("observability.OBSERVABILITY_CONFIG", obs_cfg):
             result = query_pipeline("anything", mock_retriever, mock_llm, "nemotron", [])
 
         assert isinstance(result["answer"], str)
@@ -197,7 +199,8 @@ class TestQueryPipelineEdgeCases:
         obs_cfg = {"enabled": False, "db_path": ":memory:", "log_prompt": False}
 
         with patch("pipeline.rerank"), \
-             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg), \
+             patch("observability.OBSERVABILITY_CONFIG", obs_cfg):
             result = query_pipeline("anything", mock_retriever, mock_llm, "nemotron", [])
 
         assert result["all_scored"] == []
@@ -216,11 +219,41 @@ class TestQueryPipelineEdgeCases:
         with patch("pipeline.rerank", return_value=scored), \
              patch("pipeline.build_prompt", wraps=__import__("pipeline").build_prompt) as mock_bp, \
              patch("pipeline.RERANKER_CONFIG", {"enabled": True, "model": "x", "top_n": TOP_N}), \
-             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg):
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg), \
+             patch("observability.OBSERVABILITY_CONFIG", obs_cfg):
             query_pipeline("new question", mock_retriever, mock_llm, "nemotron", history)
 
         called_history = mock_bp.call_args[1].get("history") or mock_bp.call_args[0][3]
         assert ("prev q", "prev a") in called_history
+
+
+# ---------------------------------------------------------------------------
+# Observability isolation — pipeline tests must never write to real obs_traces.db
+# ---------------------------------------------------------------------------
+
+class TestObservabilityIsolation:
+
+    def test_pipeline_does_not_write_to_real_db(self, tmp_path):
+        """Patching pipeline.OBSERVABILITY_CONFIG is insufficient — log_trace reads
+        observability.OBSERVABILITY_CONFIG from its own module. Both must be patched."""
+        import sqlite3
+        from pipeline import query_pipeline
+
+        real_db = str(tmp_path / "should_stay_empty.db")
+        obs_cfg = {"enabled": True, "db_path": real_db, "log_prompt": False}
+
+        docs = _make_docs(3)
+        scored = _scored_docs(docs)
+        with patch("pipeline.rerank", return_value=scored), \
+             patch("pipeline.RERANKER_CONFIG", {"enabled": True, "model": "x", "top_n": TOP_N}), \
+             patch("pipeline.OBSERVABILITY_CONFIG", obs_cfg), \
+             patch("observability.OBSERVABILITY_CONFIG", obs_cfg):
+            query_pipeline("test q", _make_mock_retriever(docs), _make_mock_llm(), "nemotron", [])
+
+        conn = sqlite3.connect(real_db)
+        count = conn.execute("SELECT COUNT(*) FROM traces").fetchone()[0]
+        conn.close()
+        assert count == 1   # written to the temp db, not the real one
 
 
 # ---------------------------------------------------------------------------

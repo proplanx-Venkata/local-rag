@@ -224,6 +224,41 @@ class TestGetTraces:
         assert traces[0]["query"] == "q2"
         assert traces[-1]["query"] == "q0"
 
+    def test_get_traces_excludes_zero_latency_by_default(self, tmp_path):
+        """Default behaviour must hide test-generated rows (latency_ms=0)."""
+        import observability
+        cfg = _cfg(tmp_path)
+        with patch("observability.OBSERVABILITY_CONFIG", cfg):
+            observability.init_db()
+            observability.log_trace(
+                query="real q", retrieved_chunks=_make_chunks(),
+                prompt="p", answer="real answer", model="nemotron", latency_ms=1500.0,
+            )
+            observability.log_trace(
+                query="test q", retrieved_chunks=_make_chunks(),
+                prompt="p", answer="mocked answer", model="nemotron", latency_ms=0.0,
+            )
+            traces = observability.get_traces()
+        assert len(traces) == 1
+        assert traces[0]["query"] == "real q"
+
+    def test_get_traces_all_includes_zero_latency(self, tmp_path):
+        """Passing real_only=False must return every row including test rows."""
+        import observability
+        cfg = _cfg(tmp_path)
+        with patch("observability.OBSERVABILITY_CONFIG", cfg):
+            observability.init_db()
+            observability.log_trace(
+                query="real q", retrieved_chunks=_make_chunks(),
+                prompt="p", answer="real answer", model="nemotron", latency_ms=1500.0,
+            )
+            observability.log_trace(
+                query="test q", retrieved_chunks=_make_chunks(),
+                prompt="p", answer="mocked answer", model="nemotron", latency_ms=0.0,
+            )
+            traces = observability.get_traces(real_only=False)
+        assert len(traces) == 2
+
     def test_get_traces_dict_has_expected_keys(self, tmp_path):
         import observability
         cfg = _cfg(tmp_path)
@@ -237,3 +272,48 @@ class TestGetTraces:
         expected_keys = {"id", "timestamp", "model", "query", "top_chunk",
                          "top_score", "num_chunks", "prompt", "answer", "latency_ms"}
         assert expected_keys.issubset(traces[0].keys())
+
+
+# ---------------------------------------------------------------------------
+# get_trace_by_id
+# ---------------------------------------------------------------------------
+
+class TestGetTraceById:
+
+    def test_returns_dict_for_existing_id(self, tmp_path):
+        import observability
+        cfg = _cfg(tmp_path)
+        row_id = _log(observability, cfg, query="find me", answer="found")
+        with patch("observability.OBSERVABILITY_CONFIG", cfg):
+            result = observability.get_trace_by_id(row_id)
+        assert isinstance(result, dict)
+        assert result["query"] == "find me"
+        assert result["answer"] == "found"
+
+    def test_returns_none_for_missing_id(self, tmp_path):
+        import observability
+        cfg = _cfg(tmp_path)
+        with patch("observability.OBSERVABILITY_CONFIG", cfg):
+            observability.init_db()
+            result = observability.get_trace_by_id(9999)
+        assert result is None
+
+    def test_returned_dict_has_all_columns(self, tmp_path):
+        import observability
+        cfg = _cfg(tmp_path)
+        row_id = _log(observability, cfg)
+        with patch("observability.OBSERVABILITY_CONFIG", cfg):
+            result = observability.get_trace_by_id(row_id)
+        expected_keys = {"id", "timestamp", "model", "query", "top_chunk",
+                         "top_score", "num_chunks", "prompt", "answer", "latency_ms"}
+        assert expected_keys.issubset(result.keys())
+
+    def test_full_content_not_truncated(self, tmp_path):
+        """get_trace_by_id must return the complete answer, not a snippet."""
+        import observability
+        long_answer = "word " * 200   # 1000 chars — far beyond any display truncation
+        cfg = _cfg(tmp_path)
+        row_id = _log(observability, cfg, answer=long_answer)
+        with patch("observability.OBSERVABILITY_CONFIG", cfg):
+            result = observability.get_trace_by_id(row_id)
+        assert result["answer"] == long_answer
