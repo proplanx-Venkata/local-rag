@@ -217,7 +217,7 @@ def enrich_documents(docs: list, watch_dirs: list) -> list:
 
         new_meta = dict(doc.metadata)
         new_meta["path_context"] = ctx["breadcrumb"]
-        new_meta["folder_parts"] = ctx["folder_parts"]
+        new_meta["folder_parts"] = "|".join(ctx["folder_parts"])  # ChromaDB forbids empty/list metadata
 
         enriched.append(LCDoc(
             page_content=prefix + doc.page_content,

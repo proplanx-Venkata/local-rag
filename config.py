@@ -231,7 +231,12 @@ WATCH_DIRS = [
     # so backslashes are treated literally.
     # r"D:\My Documents\Reports",    ← example, commented out
 #    r"C:\Users\vedan\Documents\eBooks",
-    r"C:\Users\vedan\Documents\Business\BAL",
+    r"C:\Users\vedan\Documents\Business",
+    r"C:\Users\vedan\Documents\Career\Accscient",
+    r"C:\Users\vedan\Documents\Career\Jobs-Applied-2026",
+    r"C:\Users\vedan\Documents\Certifications\AWS",
+    r"C:\Users\vedan\Documents\Certifications\Azure",
+    r"C:\Users\vedan\Documents\Certifications\YogaBharati"
 ]
 
 

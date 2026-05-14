@@ -412,7 +412,7 @@ class TestEnrichDocuments:
             metadata={"source": str(tmp_path / "A" / "B" / "doc.pdf"), "page": 0},
         )
         result = enrich_documents([doc], [str(tmp_path)])
-        assert result[0].metadata["folder_parts"] == ["A", "B"]
+        assert result[0].metadata["folder_parts"] == "A|B"  # stored as pipe-joined string (ChromaDB forbids list metadata)
 
     def test_enrich_prefix_contains_breadcrumb(self, tmp_path):
         from ingest import enrich_documents
