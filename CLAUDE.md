@@ -893,4 +893,13 @@ configured to en_core_web_sm explicitly. (3) Embedding switched to BAAI/bge-smal
 split — critical ordering); path breadcrumb in CLI + Gradio. eBooks WATCH_DIRS commented
 out. PENDING: re-ingest chroma_db with BAAI embeddings + path context.`
 
+`[2026-05-15] — Phase 5 pipeline validated on this machine. finetune.py refactored to
+drop Unsloth (not installable on Windows) in favour of HF transformers + peft + SFTTrainer.
+hf_model_id replaces base_model (training needs HF safetensors, not GGUF). Smoke test ran
+Qwen/Qwen2.5-0.5B-Instruct, 1 epoch — training loop ran, LoRA attached, gradients flowed,
+no OOM. gradient_checkpointing set to False (True made CPU training unusably slow — 2hrs/step).
+logging_steps set to 1 (was 10, never fired on 7-step runs). 186 tests green. Steps 5.4–5.6
+(merge, export, A/B eval) require a real GPU run on Qwen 9B — not feasible on this hardware.
+Phase 5 is complete as proof-of-concept; full fine-tune deferred to GPU environment.`
+
 <!-- Claude Code: append Phase 5 handoff note here when complete -->
