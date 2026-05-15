@@ -10,38 +10,6 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 
-# ── Helpers ──────────────────────────────────────────────────────────────────
-
-def _make_mock_train_fn(config):
-    """Return a callable that exercises train() with unsloth mocked out."""
-    mock_model = MagicMock()
-    mock_tokenizer = MagicMock()
-    mock_peft_model = MagicMock()
-
-    with patch.dict("sys.modules", {
-        "unsloth": MagicMock(),
-        "trl": MagicMock(),
-        "datasets": MagicMock(),
-        "transformers": MagicMock(TrainingArguments=MagicMock()),
-    }):
-        import importlib
-        import finetune as ft
-        importlib.reload(ft)
-
-        with patch("finetune.FastLanguageModel") as mock_flm, \
-             patch("finetune.SFTTrainer") as mock_trainer_cls, \
-             patch("finetune.TrainingArguments") as mock_ta, \
-             patch("finetune.Dataset") as mock_ds:
-
-            mock_flm.from_pretrained.return_value = (mock_model, mock_tokenizer)
-            mock_flm.get_peft_model.return_value = mock_peft_model
-            mock_trainer_cls.return_value = MagicMock()
-            mock_ds.from_dict.return_value = MagicMock()
-
-            result = ft.train(config)
-            return result
-
-
 # ── Test: load_training_data ──────────────────────────────────────────────────
 
 def test_load_training_data_returns_list(tmp_path):
@@ -102,6 +70,7 @@ def test_config_values_within_safe_ram_bounds():
     assert cfg["batch_size"] == 1, f"batch_size must be 1 on 12GB UMA; got {cfg['batch_size']}"
     assert cfg["max_seq_length"] <= 2048, \
         f"max_seq_length {cfg['max_seq_length']} too large for 12GB RAM"
+    assert "hf_model_id" in cfg, "hf_model_id must be set (HF Hub repo, not GGUF path)"
 
 
 # ── Test: output dir creation ─────────────────────────────────────────────────
@@ -111,7 +80,7 @@ def test_output_dir_created_if_missing(tmp_path):
     assert not os.path.exists(output_dir)
 
     cfg_override = {
-        "base_model": "qwen",
+        "hf_model_id": "mock/model",
         "data_path": "training_data.json",
         "output_dir": output_dir,
         "r": 8,
@@ -131,18 +100,33 @@ def test_output_dir_created_if_missing(tmp_path):
 
     mock_model = MagicMock()
     mock_tokenizer = MagicMock()
-    mock_flm = MagicMock()
-    mock_flm.from_pretrained.return_value = (mock_model, mock_tokenizer)
-    mock_flm.get_peft_model.return_value = mock_model
+    mock_tokenizer.pad_token = None
+    mock_tokenizer.eos_token = "<eos>"
 
-    # Patch sys.modules so train()'s lazy imports resolve to mocks
+    mock_causal_cls = MagicMock()
+    mock_causal_cls.from_pretrained.return_value = mock_model
+    mock_tok_cls = MagicMock()
+    mock_tok_cls.from_pretrained.return_value = mock_tokenizer
+
+    # Replace modules in sys.modules so train()'s lazy `from X import Y`
+    # statements resolve to mocks instead of the real heavy libraries.
     fake_modules = {
-        "unsloth": MagicMock(FastLanguageModel=mock_flm),
-        "trl": MagicMock(SFTTrainer=MagicMock(return_value=MagicMock())),
+        "transformers": MagicMock(
+            AutoModelForCausalLM=mock_causal_cls,
+            AutoTokenizer=mock_tok_cls,
+            BitsAndBytesConfig=MagicMock(),
+            TrainingArguments=MagicMock(),
+        ),
+        "peft": MagicMock(
+            LoraConfig=MagicMock(),
+            get_peft_model=MagicMock(return_value=mock_model),
+            TaskType=MagicMock(),
+        ),
+        "trl": MagicMock(SFTTrainer=MagicMock(return_value=MagicMock()), SFTConfig=MagicMock()),
         "datasets": MagicMock(Dataset=MagicMock()),
-        "transformers": MagicMock(TrainingArguments=MagicMock()),
     }
-    with patch.dict("sys.modules", fake_modules):
+    with patch.dict("sys.modules", fake_modules), \
+         patch("torch.cuda.is_available", return_value=False):
         import finetune
         finetune.train(cfg_override)
 

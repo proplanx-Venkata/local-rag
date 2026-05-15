@@ -1,11 +1,22 @@
 """
 finetune.py
-QLoRA fine-tuning via Unsloth.
+QLoRA fine-tuning via HuggingFace SFTTrainer + peft (no Unsloth).
+
+On CUDA: loads model in 4-bit (NF4) via bitsandbytes — fits 9B in ~6 GB VRAM.
+On CPU:  loads model in float16 — RAM requirement ~18 GB for 9B parameters.
+         For 12 GB RAM, use --model nemotron (4B, ~8 GB in float16) or add swap.
 
 Usage:
-    python finetune.py                  # full 3-epoch run on qwen
-    python finetune.py --model gemma    # fallback if qwen OOMs (~7 GB footprint)
+    python finetune.py                  # full 3-epoch run
+    python finetune.py --model nemotron # lighter model for 12 GB RAM
     python finetune.py --epochs 1       # quick 1-epoch validation run
+
+IMPORTANT — hf_model_id:
+    GGUF files (used by llama.cpp for inference) cannot be loaded by
+    AutoModelForCausalLM. Training needs the original HuggingFace safetensors
+    weights. Set hf_model_id in FINETUNE_CONFIG to the HF Hub repo ID
+    matching your model before running.
+    Example: "Qwen/Qwen2.5-7B-Instruct" or "nvidia/Nemotron-3-Nano-4B-Instruct"
 """
 
 import json
@@ -13,30 +24,23 @@ import logging
 import argparse
 from pathlib import Path
 
-from config import AVAILABLE_MODELS
-
-# Import heavy training deps lazily inside train() so this module is importable
-# by the test suite without requiring unsloth/trl/torch to be installed.
-FastLanguageModel = None  # populated inside train()
-SFTTrainer = None
-TrainingArguments = None
-Dataset = None
-
 FINETUNE_CONFIG: dict = {
-    "base_model":    "qwen",
-    "data_path":     "./training_data.json",
-    "output_dir":    "./finetuned_adapter",
-    "r":             8,           # LoRA rank — lower = less RAM; 8 safe for 12 GB
-    "lora_alpha":    16,          # scaling = 2× rank is standard
-    "lora_dropout":  0.05,
+    # HuggingFace Hub model ID — NOT the GGUF path from config.py.
+    # Training requires HF safetensors weights. Set this before running.
+    "hf_model_id":  "Qwen/Qwen2.5-0.5B-Instruct",
+    "data_path":    "./training_data.json",
+    "output_dir":   "./finetuned_adapter",
+    "r":            8,      # LoRA rank — lower = less RAM; 8 safe for 12 GB
+    "lora_alpha":   16,     # scaling = 2× rank is standard
+    "lora_dropout": 0.05,
     "target_modules": ["q_proj", "v_proj"],
-    "max_seq_length": 1024,       # covers 95% of samples; keeps RAM low
-    "batch_size":    1,           # must be 1 on 12 GB shared RAM
-    "grad_accum":    8,           # effective batch = 8
-    "epochs":        3,
+    "max_seq_length": 1024,  # covers 95% of samples; keeps RAM low
+    "batch_size":   1,       # must be 1 on 12 GB shared RAM
+    "grad_accum":   8,       # effective batch = 8
+    "epochs":       3,
     "learning_rate": 2e-4,
-    "warmup_steps":  5,
-    "save_steps":    50,
+    "warmup_steps": 5,
+    "save_steps":   50,
     "logging_steps": 10,
     "gradient_checkpointing": True,  # required to fit in 12 GB
 }
@@ -81,41 +85,69 @@ def format_prompt(sample: dict) -> str:
 
 
 def train(config: dict | None = None) -> str:
-    """Run QLoRA fine-tuning via Unsloth. Returns the adapter output directory."""
-    global FastLanguageModel, SFTTrainer, TrainingArguments, Dataset
-
+    """Run QLoRA fine-tuning via HuggingFace SFTTrainer. Returns adapter output dir."""
     if config is None:
         config = FINETUNE_CONFIG
 
-    # Lazy imports — only pulled in when actually training.
-    from unsloth import FastLanguageModel as _FLM
-    from trl import SFTTrainer as _SFT
-    from transformers import TrainingArguments as _TA
-    from datasets import Dataset as _DS
-
-    FastLanguageModel = _FLM
-    SFTTrainer = _SFT
-    TrainingArguments = _TA
-    Dataset = _DS
-
-    model_path = AVAILABLE_MODELS[config["base_model"]]
-    logging.info("Loading base model: %s from %s", config["base_model"], model_path)
-
-    model, tokenizer = FastLanguageModel.from_pretrained(
-        model_name=model_path,
-        max_seq_length=config["max_seq_length"],
-        dtype=None,
-        load_in_4bit=True,
+    # Lazy imports — pulled in only when training runs, so the module stays
+    # importable by the test suite without a GPU or large model download.
+    import torch
+    from transformers import (
+        AutoModelForCausalLM,
+        AutoTokenizer,
+        BitsAndBytesConfig,
     )
-    model = FastLanguageModel.get_peft_model(
-        model,
+    from peft import LoraConfig, get_peft_model, TaskType
+    from trl import SFTTrainer, SFTConfig
+    from datasets import Dataset
+
+    hf_model_id = config["hf_model_id"]
+    logging.info("Loading base model: %s", hf_model_id)
+
+    use_cuda = torch.cuda.is_available()
+
+    if use_cuda:
+        # 4-bit NF4 quantization — fits 9B in ~6 GB VRAM
+        bnb_cfg = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=torch.float16,
+            bnb_4bit_use_double_quant=True,
+        )
+        model = AutoModelForCausalLM.from_pretrained(
+            hf_model_id,
+            quantization_config=bnb_cfg,
+            device_map="auto",
+        )
+        logging.info("Loaded in 4-bit NF4 (CUDA)")
+    else:
+        # CPU path: float16 reduces RAM vs float32; no 4-bit (requires CUDA).
+        # 9B model needs ~18 GB — add swap or use a smaller hf_model_id.
+        model = AutoModelForCausalLM.from_pretrained(
+            hf_model_id,
+            torch_dtype=torch.float16,
+            device_map="cpu",
+            low_cpu_mem_usage=True,
+        )
+        logging.info("Loaded in float16 (CPU) — ensure enough RAM + swap")
+
+    tokenizer = AutoTokenizer.from_pretrained(hf_model_id)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    lora_cfg = LoraConfig(
         r=config["r"],
-        target_modules=config["target_modules"],
         lora_alpha=config["lora_alpha"],
         lora_dropout=config["lora_dropout"],
+        target_modules=config["target_modules"],
         bias="none",
-        use_gradient_checkpointing=config["gradient_checkpointing"],
+        task_type=TaskType.CAUSAL_LM,
     )
+    model = get_peft_model(model, lora_cfg)
+
+    if config["gradient_checkpointing"]:
+        model.enable_input_require_grads()
+        model.gradient_checkpointing_enable()
 
     raw = load_training_data(config["data_path"])
     prompts = [format_prompt(s) for s in raw]
@@ -125,11 +157,9 @@ def train(config: dict | None = None) -> str:
 
     trainer = SFTTrainer(
         model=model,
-        tokenizer=tokenizer,
+        processing_class=tokenizer,
         train_dataset=dataset,
-        dataset_text_field="text",
-        max_seq_length=config["max_seq_length"],
-        args=TrainingArguments(
+        args=SFTConfig(
             output_dir=config["output_dir"],
             num_train_epochs=config["epochs"],
             per_device_train_batch_size=config["batch_size"],
@@ -138,9 +168,12 @@ def train(config: dict | None = None) -> str:
             warmup_steps=config["warmup_steps"],
             save_steps=config["save_steps"],
             logging_steps=config["logging_steps"],
+            max_length=config["max_seq_length"],
+            dataset_text_field="text",
             fp16=False,
             bf16=False,
             optim="adamw_torch",
+            dataloader_pin_memory=False,  # required on CPU
         ),
     )
 
@@ -155,13 +188,14 @@ def train(config: dict | None = None) -> str:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default=None, help="Override base_model (e.g. gemma)")
-    parser.add_argument("--epochs", type=int, default=None, help="Override epoch count")
+    parser.add_argument("--model", default=None,
+                        help="Override hf_model_id (HF Hub repo ID, not GGUF key)")
+    parser.add_argument("--epochs", type=int, default=None)
     args = parser.parse_args()
 
     cfg = FINETUNE_CONFIG.copy()
     if args.model:
-        cfg["base_model"] = args.model
+        cfg["hf_model_id"] = args.model
     if args.epochs:
         cfg["epochs"] = args.epochs
 
