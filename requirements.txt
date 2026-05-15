@@ -29,5 +29,19 @@ presidio-analyzer>=2.2,<3.0
 presidio-anonymizer>=2.2,<3.0
 spacy>=3.0,<4.0
 
+# Fine-tuning — QLoRA via Unsloth (Phase 5)
+# Install order matters on CPU-only machines:
+#   pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+#   pip install unsloth trl datasets transformers accelerate bitsandbytes peft
+# bitsandbytes on Windows may require the community wheel:
+#   pip install bitsandbytes --prefer-binary
+unsloth
+trl
+datasets
+transformers
+accelerate
+bitsandbytes
+peft
+
 # Testing
 pytest>=9.0,<10.0

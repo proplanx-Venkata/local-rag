@@ -1,7 +1,7 @@
 # Local RAG — Reference Guide
 ### Hardware: Intel i7 | 12 GB RAM | Intel Iris Plus (Vulkan) | Windows 11
 ### Models: Nemotron-3-Nano-4B · Gemma-4-E4B (MoE) · Qwen3.5-9B (GGUF Q4_K_M)
-### Status: All four phases complete + path context enrichment — 171 tests green
+### Status: Phase 5 (fine-tuning) files complete — 186 tests green
 
 ---
 
@@ -73,11 +73,26 @@ Local-RAG/
 ├── app.py             ← Gradio web UI. UI wiring + display formatting only.
 │                         python app.py  →  http://127.0.0.1:7860
 │
+├── finetune.py        ← Phase 5: QLoRA fine-tuning via Unsloth.
+│                         python finetune.py               (3-epoch full run)
+│                         python finetune.py --epochs 1    (quick validation)
+│                         python finetune.py --model gemma (OOM fallback)
+│                         Output: ./finetuned_adapter/
+│
+├── merge_and_export.py← Phase 5: Merge LoRA adapter + export to GGUF.
+│                         Run AFTER finetune.py. Update convert_script path first.
+│                         Output: ./models_finetuned/qwen3.5-9b-rag-finetuned-Q4_K_M.gguf
+│
+├── training_data.json ← 51 Alpaca-format Q&A samples for fine-tuning.
+│
 ├── docs/              ← Drop your PDF/TXT/DOCX files here. Never delete contents.
 ├── chroma_db/         ← Auto-created by ingest.py. NEVER DELETE — rebuilding = full re-ingest.
+├── finetuned_adapter/ ← LoRA adapter output from finetune.py. Never commit (large).
+├── finetuned_merged/  ← Merged HF model from merge_and_export.py. Never commit (large).
+├── models_finetuned/  ← Fine-tuned GGUF output. Never commit (large).
 ├── obs_traces.db      ← Auto-created SQLite query log. Never delete. Never commit.
 ├── requirements.txt   ← Every Python library, with version pins.
-└── tests/             ← 171 automated tests. Run: pytest tests/ -v
+└── tests/             ← 186 automated tests. Run: pytest tests/ -v
 ```
 
 ---
@@ -211,11 +226,30 @@ python -m spacy download en_core_web_sm
 ```
 `en_core_web_sm` (~12 MB) is used instead of `en_core_web_lg` (~560 MB) to preserve RAM on the 12 GB laptop. Accuracy is slightly lower but sufficient for redacting common PII types.
 
+### Fine-Tuning (Phase 5)
+
+| Library | Why It's Here |
+|---|---|
+| `unsloth` | QLoRA training framework optimized for CPU + low RAM. Wraps HuggingFace model loading with 4-bit quantization to fit 9B parameters into 12 GB RAM. |
+| `trl` | HuggingFace's `SFTTrainer` — supervised fine-tuning loop used by Unsloth. |
+| `datasets` | HuggingFace `Dataset` class — wraps training prompts for the SFTTrainer. |
+| `transformers` | HuggingFace model hub for base model loading (merge step) and `TrainingArguments`. |
+| `accelerate` | HuggingFace training backend; required by trl/SFTTrainer even on CPU. |
+| `bitsandbytes` | 4-bit weight quantization for loading Qwen 9B within RAM. Windows install: `pip install bitsandbytes --prefer-binary`. |
+| `peft` | LoRA adapter layer injection and merging (used in merge_and_export.py). |
+
+**Install order matters on CPU-only machines:**
+```powershell
+pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+pip install unsloth trl datasets transformers accelerate peft
+pip install bitsandbytes --prefer-binary
+```
+
 ### Testing
 
 | Library | Why It's Here |
 |---|---|
-| `pytest` | Test framework. All heavy models are mocked — 108 tests run in ~2 seconds. |
+| `pytest` | Test framework. All heavy models are mocked — 186 tests run in ~22 seconds. |
 
 ---
 
@@ -619,10 +653,72 @@ Your documents never leave your machine.
 | Path Context Enrichment | ✅ Complete | folder breadcrumb in every chunk embedding + sources display |
 | Loader Upgrade | ✅ Complete | PyMuPDF (PDF tables/columns) + python-docx (text boxes, footnotes, table structure) |
 | Context Budget Fix | ✅ Complete | chunk 500→1000, overlap 50→150, top_k 10→15, top_n 3→5 — 4× more context to LLM |
+| Phase 5 — Fine-Tuning | 🔄 In progress | QLoRA fine-tuning on 51 Q&A pairs; `finetune.py` + `merge_and_export.py` built; training pending |
 
-**All phases complete.** 171 tests green.
+**186 tests green.**
 
 ---
+
+## 16b. Phase 5 — Fine-Tuning (QLoRA via Unsloth)
+
+RAG grounds answers in documents. Fine-tuning shapes **how** the model answers — citation style, response structure, and refusal behavior. Together they produce a model that retrieves facts accurately (RAG) and presents them consistently in your preferred format (fine-tuning).
+
+### Training data
+`training_data.json` — 51 Alpaca-format Q&A samples covering:
+- Professional document Q&A (structured citation style)
+- Yoga domain answers (header/bullet formatting)
+- Guardrail edge cases (graceful out-of-scope responses)
+
+### Run fine-tuning
+```bash
+# Activate your Python environment first
+python finetune.py --epochs 1    # quick validation (1 epoch, ~40 min on i7)
+python finetune.py               # full run (3 epochs, ~2–4 hours on i7)
+# Output: ./finetuned_adapter/
+```
+
+**Before training — RAM prep:** Close ALL other applications. Qwen 9B + QLoRA needs ~9–10 GB.
+If OOM occurs, switch to Gemma: `python finetune.py --model gemma`
+
+### Key training config (FINETUNE_CONFIG in finetune.py)
+| Setting | Value | Why |
+|---|---|---|
+| `r` (LoRA rank) | 8 | safe for 12 GB shared RAM; lower = less memory |
+| `batch_size` | 1 | must be 1 on UMA iGPU |
+| `grad_accum` | 8 | effective batch size = 8 |
+| `max_seq_length` | 1024 | covers 95% of samples; keeps RAM low |
+| `gradient_checkpointing` | True | required to fit in 12 GB |
+| `epochs` | 3 | balances quality vs. overfitting on 51 samples |
+
+### Export to GGUF
+Before running, update `MERGE_CONFIG["convert_script"]` in `merge_and_export.py` to the
+absolute path of `convert_hf_to_gguf.py` inside your local llama.cpp clone.
+```bash
+python merge_and_export.py
+# Output: ./models_finetuned/qwen3.5-9b-rag-finetuned-Q4_K_M.gguf
+```
+
+### Wire into RAG pipeline (after GGUF confirmed)
+Add to `config.py` — **only after** the GGUF exists at the path above:
+```python
+# AVAILABLE_MODELS
+"qwen_finetuned": os.path.join("./models_finetuned", "qwen3.5-9b-rag-finetuned-Q4_K_M.gguf"),
+
+# GPU_LAYERS_PER_MODEL
+"qwen_finetuned": 8,
+```
+
+### A/B evaluation questions
+```bash
+python rag_query.py --model qwen            # baseline
+python rag_query.py --model qwen_finetuned  # fine-tuned
+```
+Test questions:
+1. "Did I do any fraud prevention courses? When? Who?"
+2. "What was my February 2024 status at BAL?"
+3. "What is the weather in Dallas?" — should trigger guardrail
+4. "Give me all details on the VenusGeo offer" — structured legal summarization
+5. "Briefly explain Ashtanga Yoga" — yoga domain structure
 
 ---
 
