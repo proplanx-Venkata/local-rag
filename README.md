@@ -254,3 +254,7 @@ What would change moving to a production deployment — all feasible on better h
 ---
 
 *Built on: Intel i7 · 12 GB RAM · Intel Iris Plus (Vulkan) · Windows 11*
+
+---
+
+**Author:** [Ved Venkata](https://www.linkedin.com/in/vedananda/) — Sr. Technical Program Manager | AI/ML · SAFe RTE · $20M+ Programs | Fortune 100 Delivery
