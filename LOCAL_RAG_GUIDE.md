@@ -1,5 +1,6 @@
 # Local RAG — Reference Guide
-### Hardware: Intel i7 | 12 GB RAM | Intel Iris Plus (Vulkan) | Windows 11
+### Note: All tests were performed with this machine config which in your case *will* differ
+### Hardware: Intel i7 | 12 GB RAM | Intel Iris Plus (Vulkan) | Windows 11   
 ### Models: Nemotron-3-Nano-4B · Gemma-4-E4B (MoE) · Qwen3.5-9B (GGUF Q4_K_M)
 ### Status: Phase 5 (fine-tuning) files complete — 186 tests green
 
@@ -117,7 +118,7 @@ without the OOM risk.
 ### LM Studio
 Desktop app for downloading and managing GGUF model files. Provides a standard folder path
 that `config.py` reads from.
-- **Where it stores files:** `C:\Users\vedan\.lmstudio\models\lmstudio-community\`
+- **Where it stores files:** `C:\Users\YOUR_USERNAME\.lmstudio\models\lmstudio-community\`
 - **Download:** https://lmstudio.ai
 
 ### Vulkan SDK
@@ -256,7 +257,7 @@ pip install bitsandbytes --prefer-binary
 ## 5. Auto-Downloaded Models (No Manual Action)
 
 These download automatically on first use via the HuggingFace cache
-(`C:\Users\vedan\.cache\huggingface\hub\`):
+(`C:\Users\YOUR_USERNAME\.cache\huggingface\hub\`):
 
 | Model | Size | Used For | When Downloaded |
 |---|---|---|---|
@@ -287,7 +288,7 @@ These download automatically on first use via the HuggingFace cache
 | **`query_pipeline_stream()` for the UI** | Streaming yields tokens as generated so the answer box fills in real time. Without it the user waits 30–120 seconds in silence then sees the full answer at once. |
 | **Gradio 5.x** | `sentence-transformers 5.x` requires `huggingface_hub>=1.0`. Gradio 4 pinned an incompatible older version — direct conflict. Gradio 5 removed the pin. |
 | **Answer box is `gr.Markdown`** | Renders bold, headers, bullet lists, and code blocks from the LLM's answer. A plain `gr.Textbox` shows raw markdown syntax instead. |
-| **Path context enrichment on every chunk** | Organisational hierarchy (e.g. `Pepsico › VenusGeo-Consultants`) is prepended to each chunk's text *after* splitting, so every chunk's embedding includes the folder context — not just the first chunk of each page. |
+| **Path context enrichment on every chunk** | Organisational hierarchy (e.g. `Acme › ProjectAlpha`) is prepended to each chunk's text *after* splitting, so every chunk's embedding includes the folder context — not just the first chunk of each page. |
 | **TDD throughout** | Models take 30s to load and use 3+ GB RAM. Mocking all heavy deps keeps the test suite at ~2 seconds. Prevents regressions across phases. |
 
 ---
@@ -493,14 +494,14 @@ with zero overhead. Useful for A/B comparison or when guardrails are too aggress
 Every chunk stored in ChromaDB includes a plain-text context header prepended to the content:
 
 ```
-[Context: Pepsico › VenusGeo-Consultants | Document: W4_2024.pdf | Page: 2]
+[Context: Acme › ProjectAlpha | Document: report.pdf | Page: 2]
 
 ...actual chunk text...
 ```
 
 **Why this matters:** Vector search embeds the query and each chunk independently, then
-compares them. Without the header, a query like *"what does the Pepsico W-4 say about
-allowances?"* must match purely on the word "allowances" — the folder hierarchy is invisible.
+compares them. Without the header, a query like *"what does the Acme report say about
+Q3 results?"* must match purely on the word "Q3" — the folder hierarchy is invisible.
 With the header, the embedding captures both the content *and* the organisational context,
 so queries that reference a client, project, or folder naturally match the right documents.
 
@@ -510,16 +511,16 @@ first chunk of each page.
 **Sources display** in both the CLI and the Gradio UI shows the breadcrumb instead of the
 raw full file path:
 ```
-1. Pepsico › VenusGeo-Consultants › W4_2024.pdf (page 2)  score: 8.43
+1. Acme › ProjectAlpha › report.pdf (page 2)  score: 8.43
 ```
 
 **WATCH_DIRS structure** — the breadcrumb is derived from the folder path relative to the
 nearest `WATCH_DIRS` root. A file at:
 ```
-C:\Users\vedan\Documents\Business\Pepsico\VenusGeo-Consultants\W4_2024.pdf
-                                  ^--- WATCH_DIR root
+C:\Users\YOUR_USERNAME\Documents\Business\Acme\ProjectAlpha\report.pdf
+                                          ^--- WATCH_DIR root
 ```
-produces breadcrumb: `Pepsico › VenusGeo-Consultants`
+produces breadcrumb: `Acme › ProjectAlpha`
 
 Files placed directly in the watch root (no sub-folder) show only the filename with no breadcrumb.
 
@@ -632,7 +633,7 @@ Only new files are processed — existing vectors are preserved.
 After initial setup, this system makes **zero network calls** during operation:
 
 - LLM: runs locally via `llama-cpp-python` — no API key, no OpenAI, no Anthropic
-- Embeddings: cached locally in `C:\Users\vedan\.cache\huggingface\hub\`
+- Embeddings: cached locally in `C:\Users\YOUR_USERNAME\.cache\huggingface\hub\`
 - Reranker: same HuggingFace local cache
 - ChromaDB: local SQLite + binary files in `./chroma_db/`
 - Gradio UI: serves at `127.0.0.1:7860` — not accessible from other machines
@@ -714,10 +715,10 @@ python rag_query.py --model qwen            # baseline
 python rag_query.py --model qwen_finetuned  # fine-tuned
 ```
 Test questions:
-1. "Did I do any fraud prevention courses? When? Who?"
-2. "What was my February 2024 status at BAL?"
+1. "What training certifications have I completed?"
+2. "What was the project status in Q1 2024?"
 3. "What is the weather in Dallas?" — should trigger guardrail
-4. "Give me all details on the VenusGeo offer" — structured legal summarization
+4. "Give me all details on the contract offer" — structured legal summarization
 5. "Briefly explain Ashtanga Yoga" — yoga domain structure
 
 ---

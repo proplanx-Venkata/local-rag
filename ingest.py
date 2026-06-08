@@ -188,13 +188,13 @@ def enrich_documents(docs: list, watch_dirs: list) -> list:
 
     Two changes per document:
       A) Metadata — adds:
-           path_context  : breadcrumb string e.g. "Pepsico › VenusGeo-Consultants"
-           folder_parts  : list e.g. ["Pepsico", "VenusGeo-Consultants"]
+           path_context  : breadcrumb string e.g. "Acme › ProjectAlpha"
+           folder_parts  : list e.g. ["Acme", "ProjectAlpha"]
       B) Content prefix — prepends a plain-text header to page_content:
-           [Context: Pepsico › VenusGeo-Consultants | Document: W4_2024.pdf | Page: 2]
+           [Context: Acme › ProjectAlpha | Document: report.pdf | Page: 2]
 
     The prefix is embedded alongside the text so similarity search picks up
-    organisational context (e.g. "Pepsico" matches a query about Pepsico docs).
+    organisational context (e.g. "Acme" matches a query about Acme docs).
 
     Returns a new list — original Document objects are not mutated.
     """

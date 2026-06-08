@@ -10,7 +10,7 @@
 ## Project Identity
 
 **Name:** local-rag
-**Owner:** Ved (Senior TPM / AI Engineer)
+**Owner:** Ved 
 **Purpose:** Fully offline RAG system on a resource-constrained laptop. No cloud APIs. No external data egress.
 **Stack:** Python · llama-cpp-python (Vulkan) · ChromaDB · sentence-transformers · LangChain · Gradio
 **Platform:** Windows · Intel i7 · 12GB RAM · Intel Iris Plus iGPU · Vulkan-enabled llama.cpp
@@ -101,7 +101,7 @@ If this line is absent, Vulkan is NOT active — stop and alert the user before 
 > NOVICE NOTE: These are the GGUF model files on this machine. Claude Code must never attempt
 > to download model files — they are multi-GB and must be user-managed.
 
-Base path: `C:\Users\vedan\.lmstudio\models\lmstudio-community\`
+Base path: `C:\Users\YOUR_USERNAME\.lmstudio\models\lmstudio-community\`
 
 | Key | Subfolder\File | Disk Size | Architecture | GPU Layers | Best For |
 |---|---|---|---|---|---|
@@ -176,7 +176,7 @@ Each chunk gets prepended:
 [Context: Folder › Sub | Document: file.pdf | Page: N]
 ```
 Plus `path_context` and `folder_parts` added to chunk metadata.
-Sources display in CLI and Gradio UI shows breadcrumb (e.g. `Pepsico › VenusGeo-Consultants › W4_2024.pdf`).
+Sources display in CLI and Gradio UI shows breadcrumb (e.g. `Acme › ProjectAlpha › report.pdf`).
 
 ---
 
@@ -537,7 +537,7 @@ retrieves facts accurately (RAG) AND presents them consistently in your preferre
 (fine-tuning). This phase fine-tunes Qwen3.5-9B on 51 labeled Q&A pairs using QLoRA via
 Unsloth — the only trainer designed to fit in 12GB RAM.
 
-**Training data:** `training_data.json` — 51 Alpaca-format samples (yoga, professional, guardrail behaviors, edge cases)
+**Training data:** `training_data.json` — 51 Alpaca-format samples (professional, guardrail behaviors, edge cases)
 **Base model:** Qwen3.5-9B (user's preferred model for output quality)
 **Method:** QLoRA (4-bit quantized LoRA) via Unsloth
 **Output:** LoRA adapter → merged GGUF → drop into existing RAG pipeline as `qwen_finetuned`
@@ -820,10 +820,10 @@ python rag_query.py --model qwen_finetuned
 ```
 
 **Test questions:**
-1. "Did I do any fraud prevention courses? When? Who?" — TCPDF clarification
-2. "What was my February 2024 status at BAL?" — graceful not-found response
+1. "What training certifications have I completed?" — TCPDF clarification
+2. "What was my project status in Q1 2024?" — graceful not-found response
 3. "What is the weather in Dallas?" — guardrail + out-of-scope handling
-4. "Give me all details on the VenusGeo offer" — structured legal summarization
+4. "Give me all details on the contract offer" — structured legal summarization
 5. "Briefly explain Ashtanga Yoga" — yoga domain structure
 
 **What to look for:**

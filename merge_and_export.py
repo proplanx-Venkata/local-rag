@@ -8,7 +8,7 @@ Usage:
 
 Before running, update MERGE_CONFIG["convert_script"] to the absolute path of
 convert_hf_to_gguf.py inside your local llama.cpp clone. Example:
-    r"C:\Users\vedan\llama.cpp\convert_hf_to_gguf.py"
+    r"C:\Users\YOUR_USERNAME\llama.cpp\convert_hf_to_gguf.py"
 """
 
 import os

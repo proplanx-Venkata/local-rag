@@ -1,6 +1,14 @@
 # Vector store — rebuild requires full re-ingest
 chroma_db/
 
+# Fine-tuning outputs — large model files, never commit
+finetuned_adapter/
+finetuned_merged/
+models_finetuned/
+
+# Training data — may contain personal documents/examples
+training_data.json
+
 # Model files — user-managed, multi-GB binaries
 *.gguf
 
@@ -29,3 +37,9 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Claude Code local settings
+.claude/
+
+# User-specific config — never commit
+export_qa.py

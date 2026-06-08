@@ -365,10 +365,10 @@ class TestBuildPathContext:
 
     def test_single_subfolder_depth(self, tmp_path):
         from ingest import _build_path_context
-        source = str(tmp_path / "Pepsico" / "W4.pdf")
+        source = str(tmp_path / "Acme" / "report.pdf")
         ctx = _build_path_context(source, [str(tmp_path)])
-        assert ctx["breadcrumb"] == "Pepsico"
-        assert ctx["folder_parts"] == ["Pepsico"]
+        assert ctx["breadcrumb"] == "Acme"
+        assert ctx["folder_parts"] == ["Acme"]
 
     def test_file_at_watch_root_has_empty_breadcrumb(self, tmp_path):
         from ingest import _build_path_context

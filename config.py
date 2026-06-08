@@ -14,7 +14,7 @@ import os   # Python's built-in library for working with file paths and the oper
 # The root folder where LM Studio stores all its downloaded models.
 # The "r" before the string means "raw string" — tells Python not to treat
 # backslashes as special characters (important on Windows paths).
-_LMS = r"C:\Users\vedan\.lmstudio\models\lmstudio-community"
+_LMS = r"C:\Users\YOUR_USERNAME\.lmstudio\models\lmstudio-community"
 
 # A dictionary (lookup table) mapping a short nickname to the full file path
 # of each model's .gguf file.  A .gguf file is a compressed AI model binary.
@@ -227,16 +227,15 @@ RERANKER_CONFIG = {
 # Only files not already in ChromaDB will be processed — existing ones are skipped.
 
 WATCH_DIRS = [
-    # Add or remove paths here.  Use raw strings (r"...") for Windows paths
-    # so backslashes are treated literally.
-    # r"D:\My Documents\Reports",    ← example, commented out
-#    r"C:\Users\vedan\Documents\eBooks",
-    r"C:\Users\vedan\Documents\Business",
-    r"C:\Users\vedan\Documents\Career\Accscient",
-    r"C:\Users\vedan\Documents\Career\Jobs-Applied-2026",
-    r"C:\Users\vedan\Documents\Certifications\AWS",
-    r"C:\Users\vedan\Documents\Certifications\Azure",
-    r"C:\Users\vedan\Documents\Certifications\YogaBharati"
+    # Add the folders you want to index here.
+    # Use raw strings (r"...") for Windows paths so backslashes are treated literally.
+    # Ingest walks each folder recursively — all sub-folders are included.
+    # Re-run ingest.py after adding new paths; only new files are processed.
+    #
+    # Examples:
+    #   r"C:\Users\YOUR_USERNAME\Documents",
+    #   r"D:\My Documents\WorkFiles",
+    #   r"./docs",          ← relative path also works
 ]
 
 
